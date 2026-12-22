@@ -62,5 +62,5 @@ if (bun !== undefined) {
 } else if (typeof nodeModule.registerHooks === "function") {
   nodeModule.registerHooks({ load } as never)
 } else {
-  throw new InvalidConfigError("sumak/sql/register needs Node 22.15 or later, Bun or Deno")
+  throw new InvalidConfigError("sumak/sql/register needs Node 24 or later, Bun or Deno")
 }

@@ -10,6 +10,7 @@ interface Manifest {
   readonly type: string
   readonly bin: Record<string, string>
   readonly files: string[]
+  readonly engines: { readonly node: string }
   readonly dependencies?: Record<string, string>
   readonly devDependencies?: Record<string, string>
 }
@@ -25,6 +26,11 @@ describe("the package sumak-codemod", () => {
     expect(own.files).toEqual(["bin", "dist"])
     expect(Object.keys(own.dependencies!)).toEqual(["@babel/parser"])
     expect(read("packages/codemod/bin/sumak-codemod.mjs")).toMatch(/^#!\/usr\/bin\/env node\n/)
+  })
+
+  it("runs on the Node of 0.3, where the projects it rewrites still are", () => {
+    expect(own.engines.node).toBe(">=22.12")
+    expect(root.engines.node).toBe(">=24")
   })
 
   it("adds nothing to sumak, which tests it with the same parser", () => {
@@ -72,6 +78,16 @@ describe("the codemod job of CI", () => {
     expect(script).toContain(
       'node scripts/codemod/run.mjs "$project" sumak-*.tgz codemod-package/*.tgz || code=$?',
     )
+  })
+
+  it("also runs it on the oldest Node the package asks for", () => {
+    const run = job.steps.findIndex(
+      (step) => step.run === "node scripts/codemod/run.mjs shop sumak-*.tgz codemod-package/*.tgz",
+    )
+    expect(run).toBeGreaterThan(0)
+    const oldest = `${own.engines.node.replace(">=", "")}.0`
+    expect(job.steps[run - 1]!.with).toEqual({ "node-version": oldest })
+    expect(job.steps[run + 1]!.with).toEqual({ "node-version": "24" })
   })
 
   it("runs every project, names each that failed, and then fails", () => {

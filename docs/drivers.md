@@ -26,7 +26,7 @@ const live = sumak({ dialect: pgDialect(), schema, driver: pgDriver(pool) })
 | `sumak/drivers/pglite`         | `pgliteDriver`        | PGlite                     | `@electric-sql/pglite` `>=0.3.0 <0.7`                             |
 | `sumak/drivers/mysql2`         | `mysql2Driver`        | MySQL, MariaDB             | `mysql2` `^3.16.0`                                                |
 | `sumak/drivers/better-sqlite3` | `betterSqlite3Driver` | SQLite                     | `better-sqlite3` `>=12 <14`                                       |
-| `sumak/drivers/node-sqlite`    | `nodeSqliteDriver`    | SQLite                     | `node:sqlite`, Node.js 22.13 or newer                             |
+| `sumak/drivers/node-sqlite`    | `nodeSqliteDriver`    | SQLite                     | `node:sqlite` of Node                                             |
 | `sumak/drivers/bun-sql`        | `bunSqlDriver`        | PostgreSQL, MySQL, MariaDB | `Bun.SQL`, Bun 1.5 or newer                                       |
 | `sumak/drivers/bun-sqlite`     | `bunSqliteDriver`     | SQLite                     | `bun:sqlite`, Bun 1.3 or newer                                    |
 | `sumak/drivers/d1`             | `d1Driver`            | Cloudflare D1              | a D1 binding of a Cloudflare Worker                               |

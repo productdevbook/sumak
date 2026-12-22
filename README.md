@@ -26,7 +26,7 @@ npm install sumak
 
 |            | Minimum | Tested                               |
 | ---------- | ------- | ------------------------------------ |
-| Node       | 22.12   | 22.12, 24, 26                        |
+| Node       | 24      | 24.0.0, the latest 24, 26            |
 | Bun        | 1.3.0   | 1.3.0 and the latest                 |
 | Deno       | 2.0.0   | 2.0.0 and the latest                 |
 | TypeScript | 5.9     | 5.9 and 7                            |
@@ -38,13 +38,13 @@ npm install sumak
 
 Cloudflare Workers: supported, no compatibility flag.
 
-A driver can need a newer version of its client or runtime, see [the driver table](./docs/drivers.md). [SQL files](./docs/sql-files.md) need Node 22.15, and TypeScript 7.1 unless a command writes their types.
+A driver can need a newer version of its client or runtime, see [the driver table](./docs/drivers.md). [SQL files](./docs/sql-files.md) need TypeScript 7.1 unless a command writes their types, and Node 24.10 for SQLite.
 
 The package is ESM only. `require("sumak")` works too, because every supported Node version loads ESM from `require`. The TypeScript source and its maps are in the package, so "go to definition" opens the `.ts` file. [SECURITY.md](./SECURITY.md) says how to report a vulnerability and [CONTRIBUTING.md](./CONTRIBUTING.md) how to work on sumak.
 
 ## Quick Start
 
-In an empty directory, with Node 22.18 or newer:
+In an empty directory:
 
 ```sh
 npm install sumak better-sqlite3

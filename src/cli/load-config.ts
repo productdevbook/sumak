@@ -28,8 +28,8 @@ const exists = (path: string): Promise<boolean> =>
 /**
  * Load the config of a command: the file of `--config`, else of the environment variable
  * `SUMAK_CONFIG`, else the only `sumak.config.*` of the working directory, with the keys of
- * `environments[env]` over its own. There is no TypeScript loader: Node 22.18, Bun and Deno strip
- * the types themselves.
+ * `environments[env]` over its own. There is no TypeScript loader: Node, Bun and Deno strip the
+ * types themselves.
  */
 export async function loadConfig(
   io: Pick<CliIo, "cwd" | "env">,
@@ -119,9 +119,7 @@ function loadHint(
     return "the config imports a module of Bun: run bunx --bun sumak"
   switch (code) {
     case "ERR_UNKNOWN_FILE_EXTENSION":
-      return /\.m?ts$/.test(path)
-        ? "use Node 22.18 or later, set NODE_OPTIONS=--experimental-strip-types, or write the config as .mjs"
-        : ""
+      return /\.m?ts$/.test(path) ? "use Node 24 or later, or write the config as .mjs" : ""
     case "ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX":
     case "ERR_INVALID_TYPESCRIPT_SYNTAX":
       return "Node only strips types: remove enum, namespace and parameter properties, or write the config as .mjs"

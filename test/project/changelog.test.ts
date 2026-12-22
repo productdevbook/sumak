@@ -187,6 +187,10 @@ describe("CHANGELOG.md", () => {
     }
   })
 
+  it("says that 1.0.0-rc.1 is not on npm", () => {
+    expect(sectionFor(changelog, "1.0.0-rc.1")).toContain("\n\nTagged, and not published to npm.\n")
+  })
+
   it("links a heading of MIGRATION.md from every breaking change", () => {
     const breaking = changelog
       .split(/^(?=##)/m)

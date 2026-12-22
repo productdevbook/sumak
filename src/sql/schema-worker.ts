@@ -55,7 +55,7 @@ async function read(): Promise<SchemaResponse> {
     nodeModule.registerHooks({ resolve, load } as never)
   } else if (!("Bun" in globalThis)) {
     // Bun reads TypeScript, and finds it behind a .js path, by itself.
-    throw new InvalidConfigError("loading a schema for SQL files needs Node 22.15 or later")
+    throw new InvalidConfigError("loading a schema for SQL files needs Node 24 or later")
   }
   const module = (await import(pathToFileURL(file).href)) as Record<string, unknown>
   const name = isSchema(module.schema) ? "schema" : "default"

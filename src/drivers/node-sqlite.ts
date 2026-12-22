@@ -41,13 +41,11 @@ const CLIENT: SqliteClient<NodeSqliteStatement> = {
   plain: (row) => ({ ...row }),
   // It counts the columns before SQLite prepares the statement anew.
   keepsStar: false,
-  // Node 22 reads the count before a statement with RETURNING has set it.
-  countsOwn: false,
+  countsOwn: true,
 }
 
 /**
- * Adapt a `DatabaseSync` of Node's own `node:sqlite` to sumak's {@link Driver}. Needs Node 22.13
- * or newer, where the module works without a flag.
+ * Adapt a `DatabaseSync` of Node's own `node:sqlite` to sumak's {@link Driver}.
  *
  * ```ts
  * import { DatabaseSync } from "node:sqlite"
