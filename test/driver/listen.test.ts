@@ -51,7 +51,7 @@ function setup(
       async close() {
         log.push("close")
       },
-    } as Driver,
+    },
     { listen: true, ...over.can },
   )
   return {
@@ -294,13 +294,14 @@ describe("a lost connection", () => {
     const driver = mockDriver(
       "pg",
       {
+        name: "mock",
         query: async () => [],
         execute: async () => ({ affected: 0 }),
         async listen(_channel, { onLost }) {
           onLost(LOST)
           return async () => void stops++
         },
-      } as Driver,
+      },
       { listen: true },
     )
     const listener = await usersDb("pg", driver).listen("orders")

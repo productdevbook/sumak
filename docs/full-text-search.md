@@ -29,7 +29,7 @@ sqliteDb
   .select("id")
   .where(({ posts }) => textSearch([posts.title], "alice"))
   .toSQL()
-// SELECT "id" FROM "posts" WHERE ("title" MATCH ?)
+// SELECT "id" FROM "posts" WHERE ("title" MATCH ('"' || replace(replace(?, '"', '""'), ' ', '" "') || '"'))
 // params: ["alice"]
 
 mssqlDb
@@ -60,5 +60,42 @@ db.selectFrom("posts")
 // SELECT ts_rank(to_tsvector("title"), websearch_to_tsquery($1)) AS "rank", ts_headline("title", websearch_to_tsquery($2), $3) AS "title" FROM "posts"
 // params: ["alice","alice","StartSel=\"<b>\", StopSel=\"</b>\""]
 ```
+
+## SQLite
+
+`textSearch()` on SQLite needs an FTS5 table. `fts5()` declares one in `defineSchema`; with `content` it is an index on another table, and a migration also creates the triggers that keep it in step.
+
+```ts
+import { defineSchema, integer, sumak, text } from "sumak"
+import { fts5, sqliteDialect, textSearch } from "sumak/sqlite"
+
+const notes = sumak({
+  dialect: sqliteDialect(),
+  schema: defineSchema({
+    tables: {
+      notes: { id: integer().primaryKey(), title: text().notNull(), body: text().notNull() },
+      notesSearch: fts5(
+        "notesSearch",
+        { title: text().notNull(), body: text().notNull() },
+        { content: "notes" },
+      ),
+    },
+  }),
+})
+
+notes
+  .selectFrom("notesSearch")
+  .select("rowid", "title")
+  .where(({ notesSearch }) => textSearch([notesSearch.title, notesSearch.body], "quick fox"))
+  .toSQL()
+// SELECT "rowid", "title" FROM "notesSearch" WHERE ("notesSearch" MATCH ('{"title" "body"} : (' || ('"' || replace(replace(?, '"', '""'), ' ', '" "') || '"') || ')'))
+// params: ["quick fox"]
+```
+
+- `rowid` is the integer primary key of the `content` table.
+- A row matches when it has every word of the query in the columns you give. The words are quoted, so text a user typed is never read as FTS5 syntax.
+- `{ mode: "boolean" }` hands the query over as FTS5 syntax (`sql*`, `a OR b`, `"a phrase"`). Do not pass a user's text in it: what FTS5 cannot read is an error, and the text can name other columns.
+- `multiTenant`, `caslAuthz` and `softDelete` on the `content` table filter the search too. An FTS5 table without `content` is listed like any other table.
+- `INSERT OR REPLACE` on the `content` table leaves the old text in the index unless `PRAGMA recursive_triggers` is on.
 
 On SQLite the call is `highlight(search, { column: 0, start, stop })`, with the index of the column in the FTS5 table, and that table is in FROM without an alias. `highlight` does not escape HTML in the text around the match.

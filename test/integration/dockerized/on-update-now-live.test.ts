@@ -24,7 +24,7 @@ describe.runIf(enabled).each(enginesOf("mysql", "mariadb"))(
       await engine.admin("DROP TABLE IF EXISTS t")
     })
 
-    const now = sql`CURRENT_TIMESTAMP`
+    const now = sql<Date>`CURRENT_TIMESTAMP`
     const base = timestamp().notNull().defaultTo(now)
     const read = async (at: ReturnType<typeof timestamp> | typeof base) => {
       const schema = defineSchema({

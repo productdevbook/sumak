@@ -3,6 +3,7 @@ import type { ExpressionNode, RawNode } from "../ast/nodes.ts"
 import type { Expression as BrandedExpression } from "../ast/typed-expression.ts"
 import { CreatePolicyBuilder } from "../builder/ddl/policy.ts"
 import { CreateTriggerBuilder } from "../builder/ddl/trigger.ts"
+import type { TriggerBody } from "../builder/ddl/trigger.ts"
 import { InvalidSchemaError } from "../errors.ts"
 import type { ExpressionLike, RowSource } from "../query/expression.ts"
 import { splitTableKey } from "./table-key.ts"
@@ -62,7 +63,8 @@ type ColumnsOf<DB, T extends string> = T extends keyof DB ? keyof DB[T] & string
 /**
  * `createTrigger` as the schema callback hands it out: the table must be a table of the schema, the
  * `UPDATE OF` columns must be columns of that table, and the function is named by the key it has in
- * `.functions()`. A function the schema does not manage is given as `{ name, schema? }`.
+ * `.functions()`. A function the schema does not manage is given as `{ name, schema? }`. MySQL,
+ * MariaDB, SQLite and SQL Server take `.body({ … })` in its place.
  */
 export class TypedTrigger<DB, FnKeys extends string, T extends string = never> {
   readonly #builder: CreateTriggerBuilder
@@ -130,6 +132,30 @@ export class TypedTrigger<DB, FnKeys extends string, T extends string = never> {
       target = fn.schema ? { name: fn.name, schema: fn.schema } : { name: fn.name }
     }
     return this.#next(this.#builder.executeFunction(target, ...args))
+  }
+
+  /**
+   * The statements the trigger runs on MySQL, MariaDB, SQLite and SQL Server, by database.
+   *
+   * ```ts
+   * import { defineSchema, integer, serial, sql } from "sumak"
+   *
+   * defineSchema({
+   *   tables: {
+   *     posts: { id: serial().primaryKey(), userId: integer().notNull() },
+   *     counts: { userId: integer().primaryKey(), posts: integer().notNull() },
+   *   },
+   * }).triggers(({ createTrigger }) => [
+   *   createTrigger("posts_count")
+   *     .on("posts")
+   *     .after("INSERT")
+   *     .body({ sqlite: sql`UPDATE counts SET posts = posts + 1 WHERE userId = NEW.userId` })
+   *     .build(),
+   * ])
+   * ```
+   */
+  body(body: TriggerBody): TypedTrigger<DB, FnKeys, T> {
+    return this.#next(this.#builder.body(body))
   }
 
   deferrable(options: { initiallyDeferred?: boolean } = {}): TypedTrigger<DB, FnKeys, T> {

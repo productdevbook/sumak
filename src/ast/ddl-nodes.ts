@@ -1,5 +1,5 @@
 import type { IdentityDef } from "../schema/column.ts"
-import type { IndexDef } from "../schema/table.ts"
+import type { Fts5Options, IndexDef } from "../schema/table.ts"
 import type { SQLDialect } from "../types.ts"
 import type { ASTNode, ExpressionNode, RawNode, SelectNode, TableRefNode } from "./nodes.ts"
 import type { RoleDDLNode } from "./role-nodes.ts"
@@ -19,6 +19,8 @@ export type ForeignKeyAction = "NO ACTION" | "RESTRICT" | "CASCADE" | "SET NULL"
  * const atCommit: Deferrable = { initiallyDeferred: true }
  * text().unique({ deferrable: atCommit }) // pg: text UNIQUE DEFERRABLE INITIALLY DEFERRED
  * ```
+ *
+ * @experimental
  */
 export type Deferrable = boolean | { readonly initiallyDeferred?: boolean }
 
@@ -32,6 +34,8 @@ export type Deferrable = boolean | { readonly initiallyDeferred?: boolean }
  * const ignoreCase = { sqlite: "NOCASE", mysql: "utf8mb4_0900_ai_ci" } satisfies ColumnCollation
  * text().collate(ignoreCase) // sqlite: text COLLATE "NOCASE"
  * ```
+ *
+ * @experimental
  */
 export type ColumnCollation = string | Readonly<Partial<Record<SQLDialect, string>>>
 
@@ -1908,9 +1912,12 @@ export interface CreateTriggerNode {
   updateOf?: string[]
   forEach: "ROW" | "STATEMENT"
   when?: ExpressionNode
+  /** Empty for a trigger that has only a `body`. */
   functionName: string
   functionSchema?: string
   functionArgs?: ExpressionNode[]
+  /** The statements for the databases whose triggers have no function. */
+  body?: { readonly [D in "mysql" | "mariadb" | "sqlite" | "mssql"]?: readonly ExpressionNode[] }
   orReplace?: boolean
   constraint?: { deferrable?: boolean; initiallyDeferred?: boolean }
 }
@@ -1969,6 +1976,37 @@ export interface RebuildObjectNode {
   sql: string
 }
 
+/**
+ * `CREATE VIRTUAL TABLE … USING fts5`; SQLite only.
+ *
+ * @experimental
+ */
+export interface CreateVirtualTableNode {
+  type: "create_virtual_table"
+  table: TableRefNode
+  ifNotExists?: boolean
+  columns: readonly string[]
+  /** `content` and `contentRowid` are names of the database. */
+  options: Fts5Options
+  /** The statement stands for a change of a table that exists. */
+  recreated?: boolean
+}
+
+/**
+ * Gives an FTS5 table the rows of `from`, or without it an index of what its content table holds.
+ *
+ * @experimental
+ */
+export interface FillVirtualTableNode {
+  type: "fill_virtual_table"
+  table: TableRefNode
+  from?: TableRefNode
+  /** The columns copied; `source` is the name one has in `from` when it is another. */
+  columns?: readonly { readonly name: string; readonly source?: string }[]
+  /** Columns of `from` whose text the plan gives up. */
+  left?: readonly string[]
+}
+
 export interface BackfillColumnNode {
   type: "backfill_column"
   table: TableRefNode
@@ -1992,6 +2030,8 @@ export interface ResetIdentityNode {
 export type DDLNode =
   | RoleDDLNode
   | BackfillColumnNode
+  | CreateVirtualTableNode
+  | FillVirtualTableNode
   | RebuildCopyNode
   | RebuildSequenceNode
   | RebuildObjectNode

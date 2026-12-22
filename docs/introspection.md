@@ -73,4 +73,6 @@ const code = generateSchemaCode(found, {
 
 Materialized views come with their indexes, as `materialized(fromSql(…), { indexes })`.
 
+Triggers are read on MySQL, MariaDB, SQLite and SQL Server too, and written with [`.body()`](./schema-as-code.md#other-dialects). FTS5 tables of SQLite are written as [`fts5()`](./full-text-search.md#sqlite).
+
 Not recovered: view options, languages other than `sql` and `plpgsql`, procedures, aggregates, `RETURNS TABLE`, function `SET` / cost / leakproof, trigger enabled state, constraint triggers, enums outside the schema, roles you did not ask for. A policy on a table without RLS is emitted as a TODO comment.

@@ -22,10 +22,12 @@ import {
   qualifyColumns,
   scopeDmlSources,
   scopeSelectSources,
+  searchTablesOver,
   sourceName,
   viewGuard,
+  withSearchTables,
 } from "./row-scope.ts"
-import type { RowScope, ScopeAction } from "./row-scope.ts"
+import type { ScopeAction, SearchTables } from "./row-scope.ts"
 import { tableKey } from "./table-key.ts"
 import type { TableKeys } from "./table-key.ts"
 import type { PluginViews, SumakPlugin } from "./types.ts"
@@ -249,6 +251,7 @@ function buildCasl<DB>(
   config: CaslAuthzConfig<DB>,
   views?: PluginViews,
   known?: TableKeys,
+  search?: SearchTables,
 ): SumakPlugin {
   const subjects = new Map(
     Object.entries(config.subjects as Readonly<Record<string, string | undefined>>).flatMap(
@@ -301,21 +304,29 @@ function buildCasl<DB>(
     return node
   }
 
-  const scope: RowScope = {
-    plugin: "caslAuthz",
-    flag: QueryFlags.CaslAuthzApplied,
-    predicate(table, qualifier, action) {
-      const predicate = whereFor(keyOf(table), action)
-      return predicate && qualifyColumns(predicate, qualifier)
+  const governed = new Set([
+    ...subjects.keys(),
+    ...searchTablesOver(search, (key) => subjects.has(key)),
+  ])
+  const scope = withSearchTables(
+    {
+      plugin: "caslAuthz",
+      flag: QueryFlags.CaslAuthzApplied,
+      predicate(table, qualifier, action) {
+        const predicate = whereFor(keyOf(table), action)
+        return predicate && qualifyColumns(predicate, qualifier)
+      },
     },
-  }
+    search,
+    keyOf,
+  )
 
   const guard =
     views &&
     viewGuard({
       plugin: "caslAuthz",
       option: "`subjects`",
-      scoped: (name) => subjects.has(name),
+      scoped: (name) => governed.has(name),
       scopedNames: [...subjects.keys()],
       accepted: config.unscopedViews ?? [],
       views,
@@ -429,9 +440,10 @@ function buildCasl<DB>(
       tables: Object.keys(config.subjects as object),
       views: [...(config.unscopedViews ?? [])],
     },
-    rowScope: { plugin: "caslAuthz", tables: [...subjects.keys()] },
+    rowScope: { plugin: "caslAuthz", tables: [...governed] },
     forTables: (tables) => buildCasl(config, views, tables),
     forViews: (v) => buildCasl(config, v, known),
+    forSearchTables: (tables) => buildCasl(config, views, known, tables),
     transformNode(node: ASTNode): ASTNode {
       guard?.(node)
       switch (node.type) {

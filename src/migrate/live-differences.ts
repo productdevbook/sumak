@@ -57,7 +57,8 @@ export function liveDifferences(db: MigrationDb, live: LiveSchema, desired: Sche
   for (const [i, node] of nodes.entries()) {
     const { created, dropped: gone, named } = parts[i]!
     const table = tableOf(node)
-    if (table !== undefined && wholeTables.has(table) && node.type !== "create_table") continue
+    const creates = node.type === "create_table" || node.type === "create_virtual_table"
+    if (table !== undefined && wholeTables.has(table) && !creates) continue
     if (node.type === "create_index" && node.onView && wholeViews.has(table!)) continue
     const explained =
       named &&
@@ -106,6 +107,8 @@ function partsOf(node: DDLNode): NodeParts {
       return node.rebuildOf === undefined
         ? creates(`table ${tableOf(node)}`)
         : { ...creates(), named: false }
+    case "create_virtual_table":
+      return node.recreated ? { ...creates(), named: false } : creates(`table ${tableOf(node)}`)
     case "drop_table":
       return { ...drops(`table ${tableOf(node)}`), named: node.rebuild !== true }
     case "create_index":
@@ -167,6 +170,8 @@ const viewKind = (node: { materialized?: boolean }): string =>
 function tableOf(node: DDLNode): string | undefined {
   switch (node.type) {
     case "create_table":
+    case "create_virtual_table":
+    case "fill_virtual_table":
     case "drop_table":
     case "alter_table":
       return joinTableKey(node.table.schema, node.table.name)

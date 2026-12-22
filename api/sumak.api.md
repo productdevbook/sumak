@@ -584,7 +584,7 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    * ```ts
    * import { sql, timestamp } from "sumak"
    *
-   * timestamp().notNull().defaultTo(sql\`CURRENT_TIMESTAMP\`).onUpdateNow()
+   * timestamp().notNull().defaultTo(sql`CURRENT_TIMESTAMP`).onUpdateNow()
    * // mysql: datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
    * ```
    */
@@ -723,7 +723,7 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    * // pg: varchar(255) COLLATE "und-x-icu", mysql: varchar(255) COLLATE utf8mb4_bin
    * ```
    */
-  collate(this: ColumnBuilder<string | null, any, any, any, any, any>, collation: string | Readonly<Partial<Record<SQLDialect, string>>>): ColumnBuilder<S, I, U, D, R, A>;
+  collate(this: ColumnBuilder<string | null, any, any, any, R>, collation: string | Readonly<Partial<Record<SQLDialect, string>>>): ColumnBuilder<S, I, U, D, R, A>;
   /**
    * The name the database gives this column when it is not the key it is declared under. It wins
    * over the schema's `casing`.
@@ -740,7 +740,7 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
 
 ## ColumnCollation
 
-- stability: stable
+- stability: experimental
 - declared in: dist/ast/ddl-nodes.d.mts
 
 ````ts
@@ -754,6 +754,8 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
  * const ignoreCase = { sqlite: "NOCASE", mysql: "utf8mb4_0900_ai_ci" } satisfies ColumnCollation
  * text().collate(ignoreCase) // sqlite: text COLLATE "NOCASE"
  * ```
+ *
+ * @experimental
  */
 export type ColumnCollation = string | Readonly<Partial<Record<SQLDialect, string>>>;
 ````
@@ -1306,7 +1308,7 @@ export type DefaultsConfig = Readonly<Record<string, TableDefaults>>;
 
 ## Deferrable
 
-- stability: stable
+- stability: experimental
 - declared in: dist/ast/ddl-nodes.d.mts
 
 ````ts
@@ -1321,6 +1323,8 @@ export type DefaultsConfig = Readonly<Record<string, TableDefaults>>;
  * const atCommit: Deferrable = { initiallyDeferred: true }
  * text().unique({ deferrable: atCommit }) // pg: text UNIQUE DEFERRABLE INITIALLY DEFERRED
  * ```
+ *
+ * @experimental
  */
 export type Deferrable = boolean | {
   readonly initiallyDeferred?: boolean;
@@ -4344,18 +4348,20 @@ export declare const FEATURES: {
     readonly hint: "Create the function with the tool of your database.";
   };
   /**
-   * `CREATE TRIGGER` as standalone DDL referencing a function by name
-   * (ADR 005, Phase 1). PostgreSQL only for the first cut — MySQL's
-   * trigger grammar embeds the body inline (no `EXECUTE FUNCTION` form
-   * and no `FOR EACH STATEMENT`); MSSQL uses a different surface
-   * altogether; SQLite has triggers but with a body-inline grammar
-   * unique to SQLite. Non-PG dialects throw via this gate.
+   * `CREATE TRIGGER`. PostgreSQL runs a function by name; the others hold
+   * the statements in the trigger, and each lacks some of the clauses
+   * (several events, `UPDATE OF`, `WHEN`, `BEFORE`), which the printer
+   * refuses one by one.
    */
   readonly CREATE_TRIGGER: {
-    readonly label: "CREATE TRIGGER (PG)";
-    readonly dialects: readonly ["pg"];
+    readonly label: "CREATE TRIGGER";
+    readonly dialects: readonly ["pg", "mysql", "sqlite", "mssql"];
     readonly since: {
       readonly pg: "15";
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+      readonly sqlite: "3.45";
+      readonly mssql: "2019";
     };
     readonly hint: "Create the trigger with the tool of your database.";
   };
@@ -7689,6 +7695,10 @@ export interface Schema<T extends TablesConfig = any, V = any, F = any, R = any,
   views<NV extends Record<string, ViewEntry>>(define: (context: ViewContext<Readable<T, V>, F>) => NV): Schema<T, V & ViewRows<NV>, F, R, Rel>;
   /** Functions, keyed by the name they are called by: `db.fn.<key>(args)`. */
   functions<NF extends Record<string, TypedFunction<any, any>>>(define: (context: FunctionContext<Readable<T, V>, F>) => NF): Schema<T, V, F & NF, R, Rel>;
+  /**
+   * Triggers on the tables: on PostgreSQL with `.executeFunction(key)`, on MySQL, MariaDB, SQLite
+   * and SQL Server with the statements of `.body({ … })`. One trigger can have both.
+   */
   triggers(define: (context: TriggerContext<DbOf<T>, keyof F & string>) => readonly CreateTriggerNode[]): Schema<T, V, F, R, Rel>;
   rls(modes: Partial<Record<keyof T & string, RlsMode>>): Schema<T, V, F, R, Rel>;
   policies(define: (context: PolicyContext<DbOf<T>, R>) => readonly CreatePolicyNode[]): Schema<T, V, F, R, Rel>;
@@ -9716,6 +9726,15 @@ export interface SumakPlugin {
   /** Called with the schema's views when the plugin joins a `Sumak`; returns the plugin to use. */
   forViews?(views: PluginViews): SumakPlugin;
   /**
+   * Called when the schema has FTS5 tables with `content`, by key: such a table returns the text of
+   * the table it indexes, so a plugin that filters the rows of one filters those of the other.
+   * Returns the plugin to use.
+   */
+  forSearchTables?(tables: Readonly<Record<string, {
+    readonly content: string;
+    readonly contentRowid: string;
+  }>>): SumakPlugin;
+  /**
    * Transform AST before compilation. Return a new node (never mutate). `context` is what
    * `db.withContext()` was given; a compiled query calls this once, when it is compiled.
    */
@@ -9836,6 +9855,8 @@ export interface TableDefinition<TName extends string = string, TColumns extends
   readonly catalog?: string;
   readonly strict?: boolean;
   readonly withoutRowid?: boolean;
+  /** Set by `fts5()`: a SQLite FTS5 table. */
+  readonly fts5?: Fts5Options;
 }
 ````
 

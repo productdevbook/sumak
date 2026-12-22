@@ -1,6 +1,15 @@
 import type { SQLDialect } from "../types.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import { quote } from "../utils/quote.ts"
+import {
+  skipComment,
+  skipQuoted,
+  sqlTokens,
+  startsRoutine,
+  blockStep,
+  wordAt,
+} from "../utils/sql-text.ts"
+import type { SqlToken } from "../utils/sql-text.ts"
 import { MigrationFileError } from "./file-errors.ts"
 
 /** What {@link splitMigrationSql} finds in a migration file. */
@@ -46,8 +55,10 @@ const HEADER = new RegExp(
 /**
  * Read a migration file: its headers and its statements. With a `-- sumak:statement` line in the
  * text the statements are what lies between those lines, so a `;` in the body of a function or a
- * trigger is safe. Without one the text is split at each `;` outside quotes, comments and
- * PostgreSQL dollar quotes; a trigger or routine with `BEGIN … END` then needs the markers.
+ * trigger is safe. Without one the text is split at each `;` outside quotes, comments, PostgreSQL
+ * dollar quotes and the `BEGIN … END` of a trigger or routine; one without `BEGIN … END` needs the
+ * markers. In a file for SQL Server a line `GO` ends a batch too. `DELIMITER` is not SQL and is not
+ * read.
  *
  * ```ts
  * import { splitMigrationSql } from "sumak/migrate"
@@ -118,61 +129,11 @@ export function parseMigrationSql(input: string, file?: string, dialect?: SQLDia
   return { text, headers, begin: first?.start ?? body, statements }
 }
 
-function endOf(text: string, end: string, from: number): number {
-  const found = text.indexOf(end, from)
-  return found === -1 ? text.length : found + end.length
-}
-
-/** The end of the comment that begins at `at`; `undefined` when none does. */
-function skipComment(text: string, at: number, dialect?: SQLDialect): number | undefined {
-  const line =
-    dialect === "mysql"
-      ? text[at] === "#" || /^--(?:\s|$)/.test(text.slice(at, at + 3))
-      : text.startsWith("--", at)
-  if (line) return endOf(text, "\n", at + 1)
-  if (!text.startsWith("/*", at)) return undefined
-  if (dialect !== "pg" && dialect !== "mssql") return endOf(text, "*/", at + 2)
-  let depth = 1
-  let i = at + 2
-  while (i < text.length && depth > 0) {
-    const two = text.slice(i, i + 2)
-    if (two === "/*") depth++
-    else if (two === "*/") depth--
-    i += two === "/*" || two === "*/" ? 2 : 1
-  }
-  return i
-}
-
-/** The end of the quote or comment that begins at `at`; `undefined` when none does. */
-function skipQuoted(text: string, at: number, dialect?: SQLDialect): number | undefined {
-  const comment = skipComment(text, at, dialect)
-  if (comment !== undefined) return comment
-  const until = (end: string, from: number): number => endOf(text, end, from)
-  const ch = text[at]!
-  if (ch === "$" && (dialect === undefined || dialect === "pg")) {
-    if (at > 0 && /[\w$]/.test(text[at - 1]!)) return undefined
-    const tag = /^\$(?:[A-Za-z_]\w*)?\$/.exec(text.slice(at, at + 66))?.[0]
-    return tag === undefined ? undefined : until(tag, at + tag.length)
-  }
-  // A bracket after a word is a PostgreSQL array, `ARRAY['a]b']`, and not a quoted name.
-  if (ch === "[" && dialect !== "pg" && dialect !== "mysql")
-    return /[\w\]"[]/.test(text[at - 1] ?? "") ? undefined : until("]", at + 1)
-  const close = ch === "'" || ch === '"' || ch === "`" ? ch : undefined
-  if (close === undefined) return undefined
-  const escapes =
-    dialect === "mysql"
-      ? ch !== "`"
-      : ch === "'" &&
-        (dialect === undefined || dialect === "pg") &&
-        /(?:^|[^\w$])e$/i.test(text.slice(Math.max(0, at - 2), at))
-  let end = at + 1
-  while (end < text.length) {
-    if (escapes && text[end] === "\\") end += 2
-    else if (text[end] !== close) end++
-    else if (text[end + 1] === close) end += 2
-    else return end + 1
-  }
-  return text.length
+/** `GO` alone on its line, which ends a batch in the tools of SQL Server; the server does not know it. */
+function isBatchEnd(text: string, { at, end }: SqlToken): boolean {
+  const from = text.lastIndexOf("\n", at - 1) + 1
+  const to = text.indexOf("\n", end)
+  return /^\s*GO\s*$/i.test(text.slice(from, to === -1 ? text.length : to))
 }
 
 function splitAtSemicolons(
@@ -181,18 +142,24 @@ function splitAtSemicolons(
   dialect: SQLDialect | undefined,
 ): { end: number; sql: string; destructive: boolean }[] {
   const out: { end: number; sql: string; destructive: boolean }[] = []
+  const tokens = sqlTokens(text, dialect, from)
+  const batchEnds =
+    dialect === "mssql" ? tokens.filter((t) => isBatchEnd(text, t)).map((t) => t.at) : []
   let start = from
-  for (let i = from; i < text.length;) {
-    const end = skipQuoted(text, i, dialect)
-    if (end !== undefined) {
-      i = end
-      continue
+  let depth = 0
+  let routine = startsRoutine(tokens, 0)
+  for (const [i, token] of tokens.entries()) {
+    const batchEnd = batchEnds.includes(token.at)
+    // A module of SQL Server goes on to the end of its batch.
+    const whole = routine && (depth > 0 || token.at < (batchEnds.at(-1) ?? 0))
+    if (batchEnd || (wordAt(tokens, i) === ";" && !whole)) {
+      out.push({ end: token.end, sql: text.slice(start, token.at), destructive: false })
+      start = token.end
+      depth = 0
+      routine = startsRoutine(tokens, i + 1)
+    } else if (routine) {
+      depth += blockStep(tokens, i, dialect)
     }
-    if (text[i] === ";") {
-      out.push({ end: i + 1, sql: text.slice(start, i), destructive: false })
-      start = i + 1
-    }
-    i++
   }
   out.push({ end: text.length, sql: text.slice(start), destructive: false })
   return out

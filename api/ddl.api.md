@@ -2180,27 +2180,9 @@ export declare class CreateTableBuilder {
 
 ````ts
 /**
- * Builder for {@link CreateTriggerNode} — PostgreSQL `CREATE TRIGGER`
- * standalone DDL referencing a separately-declared function by name.
- *
- * Full grammar surface in Phase 1 (ADR 005):
- *
- *  - Timing: `.before(...)`, `.after(...)`, `.insteadOf(...)`.
- *  - Events: passed positionally to the timing call; multi-event
- *    triggers fire on any of the listed events. The `UPDATE` event
- *    optionally takes a column list — that becomes
- *    `UPDATE OF "col1", "col2"`.
- *  - Granularity: `.forEachRow()` / `.forEachStatement()` (default ROW
- *    when neither is set, matching PG's default for row triggers).
- *  - `.when(expr | sql\`\`)` — boolean predicate. Phase 1 takes any
- *    `Expression<boolean>`; for `NEW.<col>` / `OLD.<col>` references
- *    use a `sql\`\`` template until Phase 2's typed proxy lands.
- *  - `.executeFunction(name, ...args?)` — the function to fire. Args
- *    are passed verbatim through the DDL expression printer (most
- *    triggers take no args; the few that do typically pass literals).
- *  - `.deferrable({ initiallyDeferred? })` — emit `CREATE CONSTRAINT
- *    TRIGGER ... DEFERRABLE [INITIALLY DEFERRED]`. Constraint triggers
- *    fire at commit time rather than statement time.
+ * Builder for {@link CreateTriggerNode}, `CREATE TRIGGER`. On PostgreSQL a trigger runs a function,
+ * `.executeFunction(name)`; on MySQL, MariaDB, SQLite and SQL Server it runs the statements of
+ * `.body({ … })`. A trigger can have both, and each database takes its own.
  *
  * ```ts
  * import { ddl } from "sumak/ddl"
@@ -2214,10 +2196,25 @@ export declare class CreateTableBuilder {
  *   .when(sql`NEW."email" IS DISTINCT FROM OLD."email"`)
  *   .executeFunction("log_user_change")
  *   .build()
+ *
+ * // on SQLite
+ * ddl(db)
+ *   .createTrigger("users_touch")
+ *   .on("users")
+ *   .after("UPDATE")
+ *   .body({ sqlite: sql`UPDATE users SET touched = 1 WHERE id = NEW.id` })
+ *   .build()
  * ```
  *
- * PostgreSQL only — the DDL printer refuses on MySQL / SQLite / MSSQL
- * via the `CREATE_TRIGGER` feature gate.
+ * What a database lacks throws `UnsupportedDialectFeatureError` when the trigger is printed:
+ *
+ * - several events in one trigger, on SQLite, MySQL and MariaDB before 12.0;
+ * - `UPDATE OF` columns, on SQL Server, MySQL and MariaDB before 12.0;
+ * - `.when()`, on SQL Server, MySQL and MariaDB: write the condition into the body;
+ * - `BEFORE`, on SQL Server; `INSTEAD OF`, on MySQL and MariaDB;
+ * - `.forEachStatement()`, on SQLite, MySQL and MariaDB. A trigger of SQL Server always runs once for
+ *   a statement and reads the rows in `inserted` and `deleted`;
+ * - `.orReplace()`, on SQLite and MySQL; `TRUNCATE` and `.deferrable()`, everywhere but PostgreSQL.
  *
  * @experimental
  */
@@ -2226,7 +2223,7 @@ export declare class CreateTriggerBuilder {
   constructor(name: string);
   constructor(node: CreateTriggerNode);
   private clone;
-  /** `CREATE OR REPLACE TRIGGER` — PG 14+. */
+  /** `CREATE OR REPLACE TRIGGER` on PostgreSQL and MariaDB, `CREATE OR ALTER TRIGGER` on SQL Server. */
   orReplace(): CreateTriggerBuilder;
   on(table: string, schema?: string): CreateTriggerBuilder;
   /** `BEFORE <event>[, <event>...]` — multi-event triggers fire on any
@@ -2264,6 +2261,29 @@ export declare class CreateTriggerBuilder {
     schema?: string;
   }, ...args: (ExpressionNode | Expression<unknown> | string | number | boolean | null)[]): CreateTriggerBuilder;
   /**
+   * What the trigger runs on MySQL, MariaDB, SQLite and SQL Server, by database. Give a `sql`
+   * template, with the `;` between its statements, or an array of templates; sumak writes the
+   * `BEGIN … END` around them. A bound value throws: a trigger has no parameters.
+   *
+   * ```ts
+   * import { sql } from "sumak"
+   * import { createTrigger } from "sumak/ddl"
+   *
+   * createTrigger("posts_deleted")
+   *   .on("posts")
+   *   .after("DELETE")
+   *   .body({
+   *     mysql: [
+   *       sql`DELETE FROM post_tags WHERE post_id = OLD.id`,
+   *       sql`UPDATE users SET posts = posts - 1 WHERE id = OLD.user_id`,
+   *     ],
+   *     mssql: sql`DELETE FROM post_tags WHERE post_id IN (SELECT id FROM deleted)`,
+   *   })
+   *   .build()
+   * ```
+   */
+  body(body: TriggerBody): CreateTriggerBuilder;
+  /**
    * `CREATE CONSTRAINT TRIGGER ... DEFERRABLE [INITIALLY DEFERRED]`.
    * Constraint triggers fire at commit time rather than statement
    * time; they must use `AFTER` timing and `FOR EACH ROW`.
@@ -2292,9 +2312,12 @@ export interface CreateTriggerNode {
   updateOf?: string[];
   forEach: "ROW" | "STATEMENT";
   when?: ExpressionNode;
+  /** Empty for a trigger that has only a `body`. */
   functionName: string;
   functionSchema?: string;
   functionArgs?: ExpressionNode[];
+  /** The statements for the databases whose triggers have no function. */
+  body?: { readonly [D in "mysql" | "mariadb" | "sqlite" | "mssql"]?: readonly ExpressionNode[]; };
   orReplace?: boolean;
   constraint?: {
     deferrable?: boolean;
@@ -2517,6 +2540,29 @@ export interface CreateViewNode {
 }
 ````
 
+## CreateVirtualTableNode
+
+- stability: experimental
+- declared in: dist/ast/ddl-nodes.d.mts
+
+````ts
+/**
+ * `CREATE VIRTUAL TABLE … USING fts5`; SQLite only.
+ *
+ * @experimental
+ */
+export interface CreateVirtualTableNode {
+  type: "create_virtual_table";
+  table: TableRefNode;
+  ifNotExists?: boolean;
+  columns: readonly string[];
+  /** `content` and `contentRowid` are names of the database. */
+  options: Fts5Options;
+  /** The statement stands for a change of a table that exists. */
+  recreated?: boolean;
+}
+````
+
 ## DDLNode
 
 - stability: experimental
@@ -2524,7 +2570,7 @@ export interface CreateViewNode {
 
 ````ts
 /** @experimental */
-export type DDLNode = RoleDDLNode | BackfillColumnNode | RebuildCopyNode | RebuildSequenceNode | RebuildObjectNode | ResetIdentityNode | CreateTableNode | AlterTableNode | DropTableNode | CreateIndexNode | DropIndexNode | CreateViewNode | DropViewNode | RefreshMaterializedViewNode | TruncateTableNode | CreateSchemaNode | DropSchemaNode | CommentNode | CreateSequenceNode | DropSequenceNode | AlterSequenceNode | VacuumNode | AnalyzeNode | ReindexNode | CreatePolicyNode | DropPolicyNode | AlterPolicyNode | CreateExtensionNode | DropExtensionNode | CreateTypeEnumNode | DropTypeNode | CreateDomainNode | DropDomainNode | AlterTypeAddValueNode | AlterTypeRenameNode | AlterTypeRenameValueNode | LockTableNode | CopyNode | ListenNode | UnlistenNode | NotifyNode | CreateFunctionNode | DropFunctionNode | CreateTriggerNode | DropTriggerNode;
+export type DDLNode = RoleDDLNode | BackfillColumnNode | CreateVirtualTableNode | FillVirtualTableNode | RebuildCopyNode | RebuildSequenceNode | RebuildObjectNode | ResetIdentityNode | CreateTableNode | AlterTableNode | DropTableNode | CreateIndexNode | DropIndexNode | CreateViewNode | DropViewNode | RefreshMaterializedViewNode | TruncateTableNode | CreateSchemaNode | DropSchemaNode | CommentNode | CreateSequenceNode | DropSequenceNode | AlterSequenceNode | VacuumNode | AnalyzeNode | ReindexNode | CreatePolicyNode | DropPolicyNode | AlterPolicyNode | CreateExtensionNode | DropExtensionNode | CreateTypeEnumNode | DropTypeNode | CreateDomainNode | DropDomainNode | AlterTypeAddValueNode | AlterTypeRenameNode | AlterTypeRenameValueNode | LockTableNode | CopyNode | ListenNode | UnlistenNode | NotifyNode | CreateFunctionNode | DropFunctionNode | CreateTriggerNode | DropTriggerNode;
 ````
 
 ## DdlDb
@@ -2896,8 +2942,8 @@ export declare class DropTableBuilder {
 
 ````ts
 /**
- * Builder for {@link DropTriggerNode} — PostgreSQL
- * `DROP TRIGGER [IF EXISTS] <name> ON <table> [CASCADE]`.
+ * Builder for {@link DropTriggerNode}: `DROP TRIGGER [IF EXISTS] <name>`, on PostgreSQL with
+ * `ON <table> [CASCADE]`.
  *
  * @experimental
  */
@@ -3031,6 +3077,31 @@ export interface DropViewNode {
   ifExists?: boolean;
   cascade?: boolean;
   materialized?: boolean;
+}
+````
+
+## FillVirtualTableNode
+
+- stability: experimental
+- declared in: dist/ast/ddl-nodes.d.mts
+
+````ts
+/**
+ * Gives an FTS5 table the rows of `from`, or without it an index of what its content table holds.
+ *
+ * @experimental
+ */
+export interface FillVirtualTableNode {
+  type: "fill_virtual_table";
+  table: TableRefNode;
+  from?: TableRefNode;
+  /** The columns copied; `source` is the name one has in `from` when it is another. */
+  columns?: readonly {
+    readonly name: string;
+    readonly source?: string;
+  }[];
+  /** Columns of `from` whose text the plan gives up. */
+  left?: readonly string[];
 }
 ````
 
@@ -4116,11 +4187,12 @@ export declare class SchemaBuilder {
    */
   dropFunction(name: string, schema?: string): DropFunctionBuilder;
   /**
-   * `CREATE TRIGGER` — PostgreSQL only (ADR 005 Phase 1). Full grammar
-   * surface: BEFORE / AFTER / INSTEAD OF, multi-event (`AFTER INSERT
+   * `CREATE TRIGGER`: BEFORE / AFTER / INSTEAD OF, multi-event (`AFTER INSERT
    * OR UPDATE OR DELETE`), `UPDATE OF (cols)`, FOR EACH ROW /
    * STATEMENT, optional `WHEN` predicate, `EXECUTE FUNCTION fn(args)`,
-   * and constraint-trigger DEFERRABLE / INITIALLY DEFERRED.
+   * and constraint-trigger DEFERRABLE / INITIALLY DEFERRED. MySQL, MariaDB,
+   * SQLite and SQL Server take the statements of `.body({ … })` in place of
+   * the function, and throw on a form they lack.
    *
    * ```ts
    * import { ddl } from "sumak/ddl"
@@ -4134,12 +4206,9 @@ export declare class SchemaBuilder {
    *   .executeFunction("log_user_change")
    *   .build()
    * ```
-   *
-   * PG only — refused on MySQL / SQLite / MSSQL via the
-   * `CREATE_TRIGGER` feature gate.
    */
   createTrigger(name: string): CreateTriggerBuilder;
-  /** `DROP TRIGGER [IF EXISTS] <name> ON <table> [CASCADE]`. PG only. */
+  /** `DROP TRIGGER [IF EXISTS] <name>`, on PostgreSQL with `ON <table> [CASCADE]`. */
   dropTrigger(name: string): DropTriggerBuilder;
 }
 ````
@@ -4156,6 +4225,37 @@ export declare class SchemaBuilder {
  * explicit `Args` / `Ret` generics on `arg<T>()` / `.returns<T>()`.
  */
 export type SqlToTs<S extends string> = BaseSqlType<S> extends NumericSqlType ? number : BaseSqlType<S> extends StringSqlType ? string : BaseSqlType<S> extends BooleanSqlType ? boolean : BaseSqlType<S> extends DateSqlType ? Date : unknown;
+````
+
+## TriggerBody
+
+- stability: experimental
+- declared in: dist/builder/ddl/trigger.d.mts
+
+````ts
+/**
+ * What a trigger runs, for each database it is used on. The text goes between `BEGIN` and `END` as it
+ * is; sumak does not translate it. MariaDB runs the text of `mysql` when it has none of its own.
+ *
+ * ```ts
+ * import { sql } from "sumak"
+ * import type { TriggerBody } from "sumak/ddl"
+ *
+ * const body: TriggerBody = {
+ *   mysql: sql`INSERT INTO log (user_id) VALUES (NEW.id)`,
+ *   sqlite: sql`INSERT INTO log (user_id) VALUES (NEW.id)`,
+ *   mssql: sql`INSERT INTO log (user_id) SELECT id FROM inserted`,
+ * }
+ * ```
+ *
+ * @experimental
+ */
+export interface TriggerBody {
+  readonly mysql?: TriggerSql;
+  readonly mariadb?: TriggerSql;
+  readonly sqlite?: TriggerSql;
+  readonly mssql?: TriggerSql;
+}
 ````
 
 ## TriggerScope
@@ -4181,6 +4281,16 @@ export interface TriggerScope<Row> {
   table: Expression<string>;
   schema: Expression<string>;
 }
+````
+
+## TriggerSql
+
+- stability: stable
+- declared in: dist/builder/ddl/trigger.d.mts
+
+````ts
+/** What a trigger runs on one database: a `sql` template, or one for each statement. */
+export type TriggerSql = ExpressionNode | Expression<unknown> | ExpressionLike<unknown> | readonly (ExpressionNode | Expression<unknown> | ExpressionLike<unknown>)[];
 ````
 
 ## TruncateBuilder
@@ -4968,7 +5078,8 @@ export declare function dropType(name: string | string[]): DropTypeBuilder;
 ````ts
 /**
  * CREATE SCHEMA, CREATE SEQUENCE, CREATE TYPE (the schema's enums, PostgreSQL only), CREATE TABLE
- * and CREATE INDEX statements for the schema of `db`, in the order they can run.
+ * and CREATE INDEX statements for the schema of `db`, in the order they can run. An FTS5 table comes
+ * with the triggers that keep it in step.
  */
 export declare function generateDDL(db: DdlDb & {
   readonly definition: AnySchema;

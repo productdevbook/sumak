@@ -2,31 +2,45 @@ import type { CreateTriggerNode, DropTriggerNode } from "../../ast/ddl-nodes.ts"
 import type { ExpressionNode } from "../../ast/nodes.ts"
 import type { Expression } from "../../ast/typed-expression.ts"
 import { InvalidDdlError } from "../../errors.ts"
+import type { ExpressionLike } from "../../query/expression.ts"
 
 type TriggerEvent = "INSERT" | "UPDATE" | "DELETE" | "TRUNCATE"
 
+/** What a trigger runs on one database: a `sql` template, or one for each statement. */
+export type TriggerSql =
+  | ExpressionNode
+  | Expression<unknown>
+  | ExpressionLike<unknown>
+  | readonly (ExpressionNode | Expression<unknown> | ExpressionLike<unknown>)[]
+
 /**
- * Builder for {@link CreateTriggerNode} — PostgreSQL `CREATE TRIGGER`
- * standalone DDL referencing a separately-declared function by name.
+ * What a trigger runs, for each database it is used on. The text goes between `BEGIN` and `END` as it
+ * is; sumak does not translate it. MariaDB runs the text of `mysql` when it has none of its own.
  *
- * Full grammar surface in Phase 1 (ADR 005):
+ * ```ts
+ * import { sql } from "sumak"
+ * import type { TriggerBody } from "sumak/ddl"
  *
- *  - Timing: `.before(...)`, `.after(...)`, `.insteadOf(...)`.
- *  - Events: passed positionally to the timing call; multi-event
- *    triggers fire on any of the listed events. The `UPDATE` event
- *    optionally takes a column list — that becomes
- *    `UPDATE OF "col1", "col2"`.
- *  - Granularity: `.forEachRow()` / `.forEachStatement()` (default ROW
- *    when neither is set, matching PG's default for row triggers).
- *  - `.when(expr | sql\`\`)` — boolean predicate. Phase 1 takes any
- *    `Expression<boolean>`; for `NEW.<col>` / `OLD.<col>` references
- *    use a `sql\`\`` template until Phase 2's typed proxy lands.
- *  - `.executeFunction(name, ...args?)` — the function to fire. Args
- *    are passed verbatim through the DDL expression printer (most
- *    triggers take no args; the few that do typically pass literals).
- *  - `.deferrable({ initiallyDeferred? })` — emit `CREATE CONSTRAINT
- *    TRIGGER ... DEFERRABLE [INITIALLY DEFERRED]`. Constraint triggers
- *    fire at commit time rather than statement time.
+ * const body: TriggerBody = {
+ *   mysql: sql`INSERT INTO log (user_id) VALUES (NEW.id)`,
+ *   sqlite: sql`INSERT INTO log (user_id) VALUES (NEW.id)`,
+ *   mssql: sql`INSERT INTO log (user_id) SELECT id FROM inserted`,
+ * }
+ * ```
+ *
+ * @experimental
+ */
+export interface TriggerBody {
+  readonly mysql?: TriggerSql
+  readonly mariadb?: TriggerSql
+  readonly sqlite?: TriggerSql
+  readonly mssql?: TriggerSql
+}
+
+/**
+ * Builder for {@link CreateTriggerNode}, `CREATE TRIGGER`. On PostgreSQL a trigger runs a function,
+ * `.executeFunction(name)`; on MySQL, MariaDB, SQLite and SQL Server it runs the statements of
+ * `.body({ … })`. A trigger can have both, and each database takes its own.
  *
  * ```ts
  * import { ddl } from "sumak/ddl"
@@ -40,10 +54,25 @@ type TriggerEvent = "INSERT" | "UPDATE" | "DELETE" | "TRUNCATE"
  *   .when(sql`NEW."email" IS DISTINCT FROM OLD."email"`)
  *   .executeFunction("log_user_change")
  *   .build()
+ *
+ * // on SQLite
+ * ddl(db)
+ *   .createTrigger("users_touch")
+ *   .on("users")
+ *   .after("UPDATE")
+ *   .body({ sqlite: sql`UPDATE users SET touched = 1 WHERE id = NEW.id` })
+ *   .build()
  * ```
  *
- * PostgreSQL only — the DDL printer refuses on MySQL / SQLite / MSSQL
- * via the `CREATE_TRIGGER` feature gate.
+ * What a database lacks throws `UnsupportedDialectFeatureError` when the trigger is printed:
+ *
+ * - several events in one trigger, on SQLite, MySQL and MariaDB before 12.0;
+ * - `UPDATE OF` columns, on SQL Server, MySQL and MariaDB before 12.0;
+ * - `.when()`, on SQL Server, MySQL and MariaDB: write the condition into the body;
+ * - `BEFORE`, on SQL Server; `INSTEAD OF`, on MySQL and MariaDB;
+ * - `.forEachStatement()`, on SQLite, MySQL and MariaDB. A trigger of SQL Server always runs once for
+ *   a statement and reads the rows in `inserted` and `deleted`;
+ * - `.orReplace()`, on SQLite and MySQL; `TRUNCATE` and `.deferrable()`, everywhere but PostgreSQL.
  *
  * @experimental
  */
@@ -72,7 +101,7 @@ export class CreateTriggerBuilder {
     return new CreateTriggerBuilder({ ...this.node, ...patch })
   }
 
-  /** `CREATE OR REPLACE TRIGGER` — PG 14+. */
+  /** `CREATE OR REPLACE TRIGGER` on PostgreSQL and MariaDB, `CREATE OR ALTER TRIGGER` on SQL Server. */
   orReplace(): CreateTriggerBuilder {
     return this.clone({ orReplace: true })
   }
@@ -167,6 +196,37 @@ export class CreateTriggerBuilder {
   }
 
   /**
+   * What the trigger runs on MySQL, MariaDB, SQLite and SQL Server, by database. Give a `sql`
+   * template, with the `;` between its statements, or an array of templates; sumak writes the
+   * `BEGIN … END` around them. A bound value throws: a trigger has no parameters.
+   *
+   * ```ts
+   * import { sql } from "sumak"
+   * import { createTrigger } from "sumak/ddl"
+   *
+   * createTrigger("posts_deleted")
+   *   .on("posts")
+   *   .after("DELETE")
+   *   .body({
+   *     mysql: [
+   *       sql`DELETE FROM post_tags WHERE post_id = OLD.id`,
+   *       sql`UPDATE users SET posts = posts - 1 WHERE id = OLD.user_id`,
+   *     ],
+   *     mssql: sql`DELETE FROM post_tags WHERE post_id IN (SELECT id FROM deleted)`,
+   *   })
+   *   .build()
+   * ```
+   */
+  body(body: TriggerBody): CreateTriggerBuilder {
+    const nodes = Object.entries(body).flatMap(([name, given]) => {
+      if (given === undefined) return []
+      const statements = Array.isArray(given) ? given : [given]
+      return [[name, statements.map((s) => coerceArg(s as ExpressionNode))] as const]
+    })
+    return this.clone({ body: Object.fromEntries(nodes) })
+  }
+
+  /**
    * `CREATE CONSTRAINT TRIGGER ... DEFERRABLE [INITIALLY DEFERRED]`.
    * Constraint triggers fire at commit time rather than statement
    * time; they must use `AFTER` timing and `FOR EACH ROW`.
@@ -184,6 +244,7 @@ export class CreateTriggerBuilder {
       updateOf: this.node.updateOf ? [...this.node.updateOf] : undefined,
       functionArgs: this.node.functionArgs ? [...this.node.functionArgs] : undefined,
       constraint: this.node.constraint ? { ...this.node.constraint } : undefined,
+      body: this.node.body ? { ...this.node.body } : undefined,
     }
   }
 }
@@ -225,8 +286,8 @@ export function createTrigger(name: string): CreateTriggerBuilder {
 }
 
 /**
- * Builder for {@link DropTriggerNode} — PostgreSQL
- * `DROP TRIGGER [IF EXISTS] <name> ON <table> [CASCADE]`.
+ * Builder for {@link DropTriggerNode}: `DROP TRIGGER [IF EXISTS] <name>`, on PostgreSQL with
+ * `ON <table> [CASCADE]`.
  *
  * @experimental
  */

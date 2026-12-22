@@ -3,6 +3,7 @@ import type {
   AlterTableNode,
   ColumnDefinitionNode,
   CreateTableNode,
+  CreateTriggerNode,
   DDLNode,
   RebuildCopyNode,
 } from "../ast/ddl-nodes.ts"
@@ -59,6 +60,10 @@ interface RebuildInput {
   /** Leave removed columns and narrower types as they are. */
   keepRemoved: boolean
   alterConstraints: boolean
+  /** The names, in lower case, of the triggers the plan drops itself; it creates the new ones too. */
+  droppedTriggers: ReadonlySet<string>
+  /** The triggers of the table that the plan does not change, for a table without live facts. */
+  triggers: readonly CreateTriggerNode[]
 }
 
 /**
@@ -117,7 +122,9 @@ export function rebuildSqliteTable(input: RebuildInput): TableDiff {
       )
     }
   }
+  if (live === undefined) steps.push(...input.triggers)
   for (const t of live?.triggers ?? []) {
+    if (input.droppedTriggers.has(t.name.toLowerCase())) continue
     steps.push({ type: "rebuild_object", kind: "trigger", name: t.name, sql: t.sql })
   }
   return {

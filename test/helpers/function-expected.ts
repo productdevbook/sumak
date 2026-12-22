@@ -1933,7 +1933,7 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: [1, 0, 1],
     },
     sqlite: {
-      sql: 'SELECT CASE WHEN ("s" MATCH \'hello\') THEN 1 ELSE 0 END AS "v" FROM "fn_docs" ORDER BY "id" ASC',
+      sql: `SELECT CASE WHEN ("s" MATCH ('"' || replace(replace('hello', '"', '""'), ' ', '" "') || '"')) THEN 1 ELSE 0 END AS "v" FROM "fn_docs" ORDER BY "id" ASC`,
       params: [],
     },
     mssql: {

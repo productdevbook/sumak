@@ -6,17 +6,22 @@ import type { Driver } from "../driver/types.ts"
 import { expressionSignature, indexSignature } from "../introspect/sqlite-sql.ts"
 import { introspectSqlite, sqliteTypeName } from "../introspect/sqlite.ts"
 import type { IntrospectedTable } from "../introspect/types.ts"
-import { ColumnBuilder } from "../schema/column.ts"
+import { ColumnBuilder, serial } from "../schema/column.ts"
 import type { ColumnDef } from "../schema/column.ts"
+import { isSchema, managedKinds } from "../schema/define-schema.ts"
+import { syncTriggerNames } from "../schema/fts5-sync.ts"
 import { withSqliteOptions } from "../schema/table.ts"
 import type { ForeignKeyDef, IndexDef, NormalizedTable, TableConstraints } from "../schema/table.ts"
 import { columnConstraintName } from "../utils/constraint-name.ts"
 import { isMarkedLive, markLive } from "./constraints.ts"
 import type { MigrationDb } from "./db.ts"
+import { isSearchTable } from "./diff-fts5.ts"
 import { diffSchemas, normalizeSchema, splitSchema } from "./diff.ts"
 import type { DiffOptions, SchemaLike } from "./diff.ts"
 import { keptDeferral, liveBuilder, mergedColumn, raw, same } from "./live-shared.ts"
 import type { LiveColumn, Outcome } from "./live-shared.ts"
+import { brandedSchema } from "./live-sql.ts"
+import { readLiveTriggers } from "./live-triggers.ts"
 import type { LiveSchema } from "./live.ts"
 import { noteSqliteTable } from "./rebuild-sqlite.ts"
 import type { SqliteTableFacts } from "./rebuild-sqlite.ts"
@@ -55,6 +60,8 @@ interface SqliteState {
   tables: Map<string, SqliteTable>
   indexSql: Map<string, string>
   rawIndexes: Map<string, string>
+  search: ReadonlyMap<string, IntrospectedTable>
+  warnings: readonly string[]
 }
 
 const norm = (s: string): string => s.trim().replace(/\s+/g, " ")
@@ -74,7 +81,12 @@ async function readState(driver: Driver): Promise<SqliteState> {
     [],
   )) as { type: string; name: string; tbl_name: string; sql: string }[]
   const tables = new Map<string, SqliteTable>()
+  const search = new Map<string, IntrospectedTable>()
   for (const t of intro.tables) {
+    if (t.fts5 !== undefined) {
+      search.set(t.name, t)
+      continue
+    }
     const text = stored.find((o) => o.type === "table" && o.name === t.name)?.sql ?? ""
     const rows = (await driver.query(
       `PRAGMA table_xinfo("${t.name.replaceAll('"', '""')}")`,
@@ -116,6 +128,8 @@ async function readState(driver: Driver): Promise<SqliteState> {
     tables,
     indexSql: new Map(indexes.map((r) => [r.name, indexSignature(r.sql)])),
     rawIndexes: new Map(indexes.map((r) => [r.name, r.sql])),
+    search,
+    warnings: (intro.warnings ?? []).filter((w) => w.startsWith("FTS5 table ")),
   }
 }
 
@@ -453,6 +467,7 @@ function sideOf(
   nameOf: (text: string) => string,
 ): SqliteState {
   return {
+    ...both,
     tables: new Map(
       [...both.tables].filter(([name]) => own(name)).map(([name, t]) => [nameOf(name), t]),
     ),
@@ -461,7 +476,6 @@ function sideOf(
         .filter(([name]) => own(name))
         .map(([name, sql]) => [nameOf(name), nameOf(sql)]),
     ),
-    rawIndexes: both.rawIndexes,
   }
 }
 
@@ -601,7 +615,7 @@ function underNewNames(
       sql === old.indexSql.get(name) ? (next.indexSql.get(name) ?? sql) : sql,
     ]),
   )
-  return { tables, indexSql, rawIndexes }
+  return { ...live, tables, indexSql, rawIndexes }
 }
 
 function optionsOf(intro: IntrospectedTable): Pick<NormalizedTable, "strict" | "withoutRowid"> {
@@ -630,19 +644,28 @@ export async function readLiveSqlite(
   if (!driver) throw new MigrationRequiresDriverError("readLiveSchema")
   const spec = splitSchema(desired)
   const desiredTables = normalizeSchema(spec.tables)
+  const plainTables = Object.fromEntries(
+    Object.entries(desiredTables).filter(([, table]) => !isSearchTable(table)),
+  )
   const strip = (s: string): string => s.replaceAll(PREFIX, "")
 
   let result: LiveSchema | undefined
   try {
     await runInTransaction(driver, "sqlite", async (tx) => {
       const all = await readState(tx)
-      if ([...all.tables.keys()].every(excluded)) {
-        result = { before: {}, removals: [], warnings: [] }
+      if ([...all.tables.keys(), ...all.search.keys()].every(excluded)) {
+        result = { before: {}, removals: [], warnings: [...all.warnings] }
         throw new RolledBack()
       }
       const renaming = renamingOf(
         renames,
-        shapeOfLive(all.tables, excluded),
+        shapeOfLive(
+          new Map<string, { readonly columns: readonly { readonly name: string }[] }>([
+            ...all.tables,
+            ...all.search,
+          ]),
+          excluded,
+        ),
         shapeOfTables(desiredTables),
       )
       const run = async (nodes: readonly DDLNode[]): Promise<void> => {
@@ -652,7 +675,7 @@ export async function readLiveSqlite(
         }
       }
       const isScratch = (name: string): boolean => name.startsWith(PREFIX)
-      await run(diffSchemas({}, scratchTables(desiredTables)))
+      await run(diffSchemas({}, scratchTables(plainTables)))
       const scratch = sideOf(await readState(tx), isScratch, strip)
       let live = sideOf(
         all,
@@ -661,17 +684,100 @@ export async function readLiveSqlite(
       )
       for (const name of live.tables.keys()) if (excluded(name)) live.tables.delete(name)
       if (!renaming.empty) {
-        await run(undoRenames(renaming, (key) => tableRef(PREFIX + key)))
+        const plain = ([key]: readonly [string, unknown]): boolean =>
+          Object.hasOwn(plainTables, key)
+        const plainRenaming: Renaming = {
+          ...renaming,
+          columns: new Map([...renaming.columns].filter(plain)),
+          entries: {
+            ...renaming.entries,
+            tables: Object.fromEntries(
+              Object.entries(renaming.entries.tables).filter(([, to]) => plain([to, undefined])),
+            ),
+          },
+        }
+        await run(undoRenames(plainRenaming, (key) => tableRef(PREFIX + key)))
         const old = sideOf(await readState(tx), isScratch, strip)
         live = underNewNames(live, renaming.forward, old, scratch, strip)
       }
-      result = compose(desiredTables, live, scratch, strip, excluded, renaming)
+      const out: Outcome = { removals: [], warnings: [...all.warnings] }
+      const found = [...all.search.values()]
+      const tables = {
+        ...compose(plainTables, live, scratch, strip, excluded, renaming, out),
+        ...liveSearchTables(
+          found.filter((t) => !excluded(t.name)),
+          desiredTables,
+          renaming,
+          out,
+        ),
+      }
+      const managed = isSchema(desired) && managedKinds(desired).has("triggers")
+      const searchOf = new Map(
+        found.flatMap((t) => syncTriggerNames(t.name).map((trigger) => [trigger, t.name] as const)),
+      )
+      const standing = (trigger: string): "foreign" | "replaced" | undefined => {
+        const search = searchOf.get(trigger)
+        if (search === undefined) return managed ? undefined : "foreign"
+        if (excluded(search)) return "foreign"
+        const wanted = desiredTables[renaming.forward.table(search)]?.fts5
+        if (wanted === undefined) return undefined
+        // fts5() makes triggers only for a table with content; under its names these are the user's.
+        const makesThem = wanted.content !== undefined && wanted.sync !== false
+        return makesThem ? "replaced" : managed ? undefined : "foreign"
+      }
+      const before =
+        managed ||
+        found.some((t) => !excluded(t.name)) ||
+        Object.values(desiredTables).some(isSearchTable)
+          ? brandedSchema(
+              tables,
+              {},
+              await readLiveTriggers({
+                db,
+                driver: tx,
+                dialect: "sqlite",
+                declared: spec.triggers,
+                tables: desiredTables,
+                excluded,
+                renaming,
+                standing,
+                out,
+              }),
+            )
+          : tables
+      result = { before, removals: out.removals, warnings: out.warnings }
       throw new RolledBack()
     })
   } catch (err) {
     if (!(err instanceof RolledBack)) throw err
   }
   return result!
+}
+
+/** The FTS5 tables under the names the database has; the diff compares what their statements say. */
+function liveSearchTables(
+  found: readonly IntrospectedTable[],
+  desired: Readonly<Record<string, NormalizedTable>>,
+  renaming: Renaming,
+  out: Outcome,
+): Record<string, NormalizedTable> {
+  return Object.fromEntries(
+    found.map((t) => {
+      const name = renaming.forward.table(t.name)
+      const wanted = Object.hasOwn(desired, name) ? desired[name] : undefined
+      if (wanted === undefined) out.removals.push(`table ${name}`)
+      else if (t.fts5!.content === undefined) {
+        for (const c of t.columns) {
+          const column = renaming.forward.column(t.name, c.name)
+          if (!Object.hasOwn(wanted.columns, column)) out.removals.push(`column ${name}.${column}`)
+        }
+      }
+      const columns: Record<string, ColumnBuilder<any, any, any>> = { rowid: serial().primaryKey() }
+      for (const c of t.columns) columns[c.name] = new ColumnBuilder("text")
+      const table: NormalizedTable = { columns, fts5: { ...t.fts5, sync: false } }
+      return [t.name, table]
+    }),
+  )
 }
 
 function generatedDef(c: SqliteColumn): MutableDef {
@@ -725,8 +831,8 @@ function compose(
   strip: (s: string) => string,
   excluded: (name: string) => boolean,
   renaming: Renaming,
-): LiveSchema {
-  const out: Outcome = { removals: [], warnings: [] }
+  out: Outcome,
+): Record<string, NormalizedTable> {
   const tables: Record<string, NormalizedTable> = {}
   for (const [name, l] of live.tables) {
     const user = desired[name]
@@ -845,9 +951,5 @@ function compose(
     const undeclared = uncompared.filter((f) => !declared.some((d) => sameTarget(d, f)))
     noteSqliteTable(tables[name], factsOf(l, live, undeclared))
   }
-  return {
-    before: restoreNames(tables, renaming),
-    removals: out.removals,
-    warnings: out.warnings,
-  }
+  return restoreNames(tables, renaming)
 }

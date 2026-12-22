@@ -176,6 +176,8 @@ export interface IntrospectedTable {
   readonly strict?: boolean;
   /** SQLite: the table is `WITHOUT ROWID`. */
   readonly withoutRowid?: boolean;
+  /** SQLite: the table is an FTS5 table; `columns` lacks its `rowid`. */
+  readonly fts5?: Fts5Options;
 }
 ````
 
@@ -205,6 +207,9 @@ export interface IntrospectedTable {
  *    `checks` (raw SQL expressions as the catalog reports them), `uniques` and `foreignKeys`
  *    (composite ones, and those whose name is not the one their column gives them). Indexes
  *    are written in `indexes`.
+ *  - A SQLite FTS5 table is `fts5(name, columns, options)`; the triggers it creates itself are not
+ *    listed.
+ *
  *  - A generated column is `.generatedAlwaysAs(sql\`…\`)`, a column comment `.comment(…)` with
  *    the same text as a JSDoc block above the column.
  *
@@ -212,7 +217,7 @@ export interface IntrospectedTable {
  *    security or policies, the output is a `defineSchema({ tables, enums })` module
  *    chained with `.functions()`, `.views()`, `.triggers()`, `.rls()` and `.policies()`.
  *    Enums become `namedEnum(...)` constants and their columns `<enum>.column()`.
- *    Views, function bodies, trigger WHEN and policy USING / WITH CHECK are the SQL
+ *    Views, function bodies, trigger bodies, trigger WHEN and policy USING / WITH CHECK are the SQL
  *    text the catalog reports, emitted as `fromSql(sql\`…\`)`, `sql\`…\`` or
  *    `.rawBody(…)` — plpgsql is never turned back into the typed builder, and a view
  *    read from the catalog has untyped rows. A materialized view is `materialized(fromSql(…))`
