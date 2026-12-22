@@ -2,6 +2,7 @@ import { insertIdOf, isInsertStatement } from "../driver/insert-id.ts"
 import type { Driver, DriverCallOptions, Row } from "../driver/types.ts"
 import { abortError } from "../driver/types.ts"
 import { InvalidConfigError } from "../errors.ts"
+import { echo } from "../utils/quote.ts"
 import { once } from "./init.ts"
 import { bindable, smallAsNumber, WRITES } from "./sqlite-values.ts"
 
@@ -83,7 +84,7 @@ export function sqliteDriver<S extends SqliteStatement, Db extends SqliteDatabas
   const { foreignKeys = true, statementCache = 128 } = options
   if (!Number.isSafeInteger(statementCache) || statementCache < 0) {
     throw new InvalidConfigError(
-      `statementCache must be a non-negative integer, got ${String(statementCache)}.`,
+      `statementCache must be a non-negative integer, got ${echo(statementCache)}.`,
       "statementCache",
     )
   }

@@ -1,4 +1,5 @@
 import { InvalidArgumentError, QueryTimeoutError } from "../errors.ts"
+import { echo } from "../utils/quote.ts"
 
 const LONGEST_TIMER = 2147483647
 
@@ -16,7 +17,7 @@ export function isTimeout(value: unknown): value is number {
 export function assertTimeout(value: unknown): void {
   if (value === undefined || isTimeout(value)) return
   throw new InvalidArgumentError(
-    `timeoutMs must be an integer from 0 to ${LONGEST_TIMER}, got ${String(value)}.`,
+    `timeoutMs must be an integer from 0 to ${LONGEST_TIMER}, got ${echo(value)}.`,
   )
 }
 

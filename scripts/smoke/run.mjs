@@ -43,6 +43,8 @@ function sumak([command, ...first], args, env = {}) {
 const BIN = "node_modules/sumak/bin/sumak.mjs"
 const write = (name, text) => writeFileSync(join(project, name), text)
 const copy = (name) => cpSync(join(here, name), join(project, name))
+const installed = () =>
+  JSON.parse(readFileSync(join(project, "node_modules/sumak/package.json"), "utf8"))
 const npmInstall = (...packages) => run("npm", ["install", "--no-audit", "--no-fund", ...packages])
 
 const manifest = JSON.parse(readFileSync(join(here, "../../package.json"), "utf8"))
@@ -173,7 +175,10 @@ const cells = {
   },
   "cli-deno"() {
     npmInstall(packed)
-    cli("deno", "run", "--allow-all", "--node-modules-dir=manual", BIN)
+    // Deno finds npm:sumak by the version in package.json; npm wrote the path of the tarball.
+    const { version } = installed()
+    write("package.json", JSON.stringify({ type: "module", dependencies: { sumak: version } }))
+    cli("deno", "run", "-A", "--node-modules-dir=manual", "npm:sumak")
   },
   async workerd() {
     const [{ build }, vite] = await Promise.all([import("esbuild"), import("vite")])
@@ -251,9 +256,7 @@ export default defineConfig({
 })
 `,
   )
-  const manifest = JSON.parse(
-    readFileSync(join(project, "node_modules/sumak/package.json"), "utf8"),
-  )
+  const manifest = installed()
   const version = sumak(command, ["--version"])
   assert.equal(version.status, 0)
   assert.equal(version.stdout.trim(), manifest.version)
@@ -278,9 +281,7 @@ function missingClient(...command) {
   assert.equal(sumak(command, init).status, 0)
   const { status, stderr } = sumak(command, ["doctor", "--offline"])
   assert.equal(status, 1)
-  const manifest = JSON.parse(
-    readFileSync(join(project, "node_modules/sumak/package.json"), "utf8"),
-  )
+  const manifest = installed()
   assert.ok(stderr.includes(`npm install "postgres@${manifest.peerDependencies.postgres}"`))
 }
 

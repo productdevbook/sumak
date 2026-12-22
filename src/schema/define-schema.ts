@@ -13,6 +13,7 @@ import type { QueryContext } from "../query/context.ts"
 import type { ExpressionLike, RowSource } from "../query/expression.ts"
 import { SchemaRoot } from "../query/schema-root.ts"
 import type { SQLDialect } from "../types.ts"
+import { quote, echo } from "../utils/quote.ts"
 import { checkCatalogs } from "./catalog.ts"
 import { assertWriteDefaults } from "./column.ts"
 import type { ColumnBuilder } from "./column.ts"
@@ -436,7 +437,7 @@ function checkNamespaces(
   for (const name of schemas) {
     if (typeof name !== "string" || name === "" || name.includes(".") || name.includes("\0")) {
       throw new InvalidSchemaError(
-        `defineSchema: schemas holds ${JSON.stringify(name)}; a namespace is a non-empty name without a dot`,
+        `defineSchema: schemas holds ${echo(name)}; a namespace is a non-empty name without a dot`,
       )
     }
     if (listed.has(name))
@@ -737,7 +738,7 @@ export function defineSchema<
   for (const key of Object.keys(input)) {
     if (!INPUT_KEYS.has(key)) {
       throw new InvalidSchemaError(
-        `defineSchema: unknown key "${key}"; the keys are ${[...INPUT_KEYS].join(", ")}`,
+        `defineSchema: unknown key ${quote(key)}; the keys are ${[...INPUT_KEYS].join(", ")}`,
       )
     }
   }

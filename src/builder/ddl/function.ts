@@ -8,6 +8,7 @@ import type { ExpressionNode } from "../../ast/nodes.ts"
 import type { Expression } from "../../ast/typed-expression.ts"
 import { brandExpression, isExpression } from "../../ast/typed-expression.ts"
 import { InvalidArgumentError, InvalidDdlError } from "../../errors.ts"
+import { quoteIdentifier } from "../../utils/identifier.ts"
 import { Block } from "./plpgsql.ts"
 
 /**
@@ -562,12 +563,11 @@ export class CreateFunctionBuilder<
   }
 }
 
-/** Local copy of identifier quoting — DDL printer's `quoteIdentifier`
- * lives behind the dialect parameter. Function-name quoting from a
+/** Function-name quoting from a
  * schema prefix uses the PG/SQLite double-quote shape, which matches
  * the only dialect that supports CREATE FUNCTION in Phase 1. */
 function quoteIdent(name: string): string {
-  return `"${name.replaceAll('"', '""')}"`
+  return quoteIdentifier(name, "pg")
 }
 
 function unwrapMaybeExpression(value: Expression<unknown> | ExpressionNode): ExpressionNode {

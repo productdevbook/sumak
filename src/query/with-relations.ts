@@ -1,6 +1,7 @@
 import { InvalidQueryError } from "../errors.ts"
 import type { Relation, RelationsConfig } from "../schema/relations.ts"
 import type { SelectRow } from "../schema/types.ts"
+import { quote } from "../utils/quote.ts"
 import { column } from "./expression.ts"
 import type { ExpressionLike, OrderTerm, RowSource } from "./expression.ts"
 import { jsonArrayFrom, jsonObjectFrom } from "./json-from.ts"
@@ -150,19 +151,19 @@ interface Options {
 function optionsOf(value: unknown, relation: Relation, name: string): Options {
   if (value === true) return {}
   if (value === null || typeof value !== "object") {
-    throw new InvalidQueryError(`.with(): "${name}" takes true or an object of options`)
+    throw new InvalidQueryError(`.with(): ${quote(name)} takes true or an object of options`)
   }
   for (const key of Object.keys(value)) {
     if (!(OPTIONS as readonly string[]).includes(key)) {
       throw new InvalidQueryError(
-        `.with(): "${key}" is not an option of the relation "${name}": use ${OPTIONS.join(", ")}`,
+        `.with(): ${quote(key)} is not an option of the relation ${quote(name)}: use ${OPTIONS.join(", ")}`,
       )
     }
   }
   const options = value as Options
   if (relation.kind === "one" && (options.orderBy !== undefined || options.limit !== undefined)) {
     throw new InvalidQueryError(
-      `.with(): "${name}" is a one() relation: it has no orderBy and no limit`,
+      `.with(): ${quote(name)} is a one() relation: it has no orderBy and no limit`,
     )
   }
   return options
@@ -197,7 +198,7 @@ export function relationFields(
     if (!Object.hasOwn(known, name)) {
       const names = Object.keys(known)
       throw new InvalidQueryError(
-        `.with(): "${name}" is not a relation of "${parent.table}"; it has ${names.length === 0 ? "none" : names.join(", ")}`,
+        `.with(): ${quote(name)} is not a relation of "${parent.table}"; it has ${names.length === 0 ? "none" : names.join(", ")}`,
       )
     }
     const relation = known[name]!

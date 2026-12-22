@@ -165,8 +165,16 @@ describe("db.copyInto() with COPY", () => {
     await db.copyInto("notes", notes(3), { label: "load" })
     expect(log).toEqual(['/* label=load */ COPY "notes" ("id", "body") FROM STDIN'])
     expect(events).toMatchObject([
-      { phase: "start", kind: "execute", table: "notes", label: "load", params: [] },
-      { phase: "end", affected: 3 },
+      {
+        phase: "start",
+        kind: "execute",
+        operation: "COPY",
+        table: "notes",
+        tables: ["notes"],
+        label: "load",
+        params: [],
+      },
+      { phase: "end", operation: "COPY", affected: 3 },
     ])
   })
 })
@@ -191,6 +199,13 @@ describe("db.copyInto() without COPY", () => {
     const { db, log } = setup("insert")
     expect(await db.copyInto("notes", notes(2))).toEqual({ rows: 2, method: "insert" })
     expect(log).toEqual(['INSERT INTO "notes" ("id", "body") VALUES ($1, $2), ($3, $4)'])
+  })
+
+  it("reports the operation INSERT", async () => {
+    const events: QueryEvent[] = []
+    const { db } = setup("insert", { onQuery: (e) => void events.push(e) })
+    await db.copyInto("notes", notes(2))
+    expect(events.map((e) => e.operation)).toEqual(["INSERT", "INSERT"])
   })
 
   it("rolls back what was written when a chunk fails, and names it", async () => {

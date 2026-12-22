@@ -1,4 +1,5 @@
-import { InvalidConfigError, UnsupportedDialectFeatureError } from "../errors.ts"
+import { unsupportedForm } from "../dialect/features.ts"
+import { InvalidConfigError } from "../errors.ts"
 import { joinTableKey } from "../schema/table-key.ts"
 import { compileGlobs } from "../utils/globs.ts"
 import type { GlobList } from "../utils/globs.ts"
@@ -33,9 +34,10 @@ function assertSingleNamespace(desired: SchemaLike): void {
   })
   const qualified = Object.keys(normalizeSchema(spec.tables)).some((key) => key.includes("."))
   if (spec.schemas.length > 0 || qualified) {
-    throw new UnsupportedDialectFeatureError(
+    throw unsupportedForm(
       "mssql",
       "readLiveSchema over a schema with schemas or schema-qualified tables",
+      ["pg"],
     )
   }
 }
@@ -156,7 +158,7 @@ export async function readLiveSchema(
 ): Promise<LiveSchema> {
   const dialect = db.dialectName()
   if (options.schemas !== undefined && dialect !== "pg") {
-    throw new UnsupportedDialectFeatureError(dialect, "selecting several schemas")
+    throw unsupportedForm(dialect, "selecting several schemas", ["pg"])
   }
   const excludedBy = compileGlobs(options.exclude ?? [], "exclude")
   assertNotExcluded(desired, excludedBy)
@@ -183,6 +185,6 @@ export async function readLiveSchema(
       assertSingleNamespace(desired)
       return readLiveMssql(db, desired, options.namespace ?? "dbo", excluded, renames)
     default:
-      throw new UnsupportedDialectFeatureError(db.dialectName(), "readLiveSchema")
+      throw unsupportedForm(db.dialectName(), "readLiveSchema")
   }
 }

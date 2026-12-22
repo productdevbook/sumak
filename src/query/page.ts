@@ -19,6 +19,7 @@ import { nameMapOf } from "../schema/name-map.ts"
 import { normalizeKeyDef } from "../schema/table.ts"
 import type { NormalizedTable } from "../schema/table.ts"
 import type { SQLDialect } from "../types.ts"
+import { echo } from "../utils/quote.ts"
 import type { QueryContext } from "./context.ts"
 import { and, Expression, or, withAlias } from "./expression.ts"
 import type { OrderTerm } from "./expression.ts"
@@ -63,8 +64,7 @@ export interface OffsetPageOptions extends RunOptions {
 
 export function positiveInteger(value: unknown, name: string): number {
   if (typeof value === "number" && Number.isSafeInteger(value) && value >= 1) return value
-  const shown = typeof value === "string" ? JSON.stringify(value) : String(value)
-  throw new InvalidArgumentError(`${name} needs an integer from 1, got ${shown}`)
+  throw new InvalidArgumentError(`${name} needs an integer from 1, got ${echo(value)}`)
 }
 
 // ── Total ───────────────────────────────────────────────────────────────

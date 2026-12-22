@@ -20,8 +20,8 @@ export class CliError extends SumakError {
 /** The codes whose message quotes a value out of a row: a duplicate key or a failed conversion. */
 const QUOTES_VALUE: Partial<Record<DbError["dialect"], RegExp>> = {
   pg: /^22/,
-  mysql: /^(?:1062|1292|1366|1367|1411|1525|1586|1690|1761|1762)$/,
-  mssql: /^(?:244|245|248|1505|2601|2627|2628)$/,
+  mysql: /^(?:1062|1292|1300|1366|1367|1411|1525|1526|1586|1690|1761|1762)$/,
+  mssql: /^(?:220|232|244|245|248|1505|2601|2627|2628)$/,
 }
 
 function quotesValue(error: DbError): boolean {

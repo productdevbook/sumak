@@ -3,6 +3,7 @@ import { resolve } from "node:path"
 
 import { generateSchemaCode } from "../../introspect/generate.ts"
 import { introspect } from "../../introspect/index.ts"
+import { echo } from "../../utils/quote.ts"
 import type { Flags } from "../args.ts"
 import { valueOf } from "../args.ts"
 import { needsDriver } from "../context.ts"
@@ -54,7 +55,7 @@ export async function introspectCommand(ctx: Context, flags: Flags): Promise<num
   if (casing !== undefined && casing !== "auto" && casing !== "snake_case" && casing !== "none") {
     throw new CliError(
       "SUMAK_CLI_USAGE",
-      `--casing takes auto, snake_case or none, not ${String(casing)}`,
+      `--casing takes auto, snake_case or none, not ${echo(casing)}`,
     )
   }
   const { include, exclude, schemas, types } = config.introspect ?? {}

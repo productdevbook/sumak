@@ -1,5 +1,6 @@
 import { UnsafeInputError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
+import { quote, echo } from "./quote.ts"
 
 /**
  * Escapes a string value for embedding between the quotes of a SQL string literal.
@@ -31,7 +32,7 @@ const SAFE_IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 export function validateFunctionName(name: string): void {
   if (!SAFE_IDENTIFIER_RE.test(name)) {
     throw new UnsafeInputError(
-      `Unsafe SQL function name: "${name}". Function names must be alphanumeric identifiers.`,
+      `Unsafe SQL function name: ${quote(name)}. Function names must be alphanumeric identifiers.`,
     )
   }
 }
@@ -41,7 +42,7 @@ export function collationName(name: string, dialect: SQLDialect): string {
   const quoted = dialect === "pg" || dialect === "sqlite"
   if (typeof name !== "string" || !(quoted ? /^[A-Za-z0-9_.@-]+$/ : /^[A-Za-z0-9_]+$/).test(name)) {
     throw new UnsafeInputError(
-      `Unsafe collation name: ${JSON.stringify(name)}. A ${dialect} collation name holds letters, digits and ${quoted ? "_ . @ -" : "_"} only.`,
+      `Unsafe collation name: ${echo(name)}. A ${dialect} collation name holds letters, digits and ${quoted ? "_ . @ -" : "_"} only.`,
     )
   }
   return quoted ? `"${name}"` : name
@@ -59,7 +60,7 @@ const SAFE_EXTENSION_NAME_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/
 export function validateExtensionName(name: string): void {
   if (!SAFE_EXTENSION_NAME_RE.test(name)) {
     throw new UnsafeInputError(
-      `Unsafe extension name: "${name}". Extension names must be alphanumeric identifiers (underscore + hyphen allowed).`,
+      `Unsafe extension name: ${quote(name)}. Extension names must be alphanumeric identifiers (underscore + hyphen allowed).`,
     )
   }
 }
@@ -78,7 +79,7 @@ const SAFE_EXTENSION_VERSION_RE = /^[A-Za-z0-9._-]+$/
 export function validateExtensionVersion(version: string): void {
   if (!SAFE_EXTENSION_VERSION_RE.test(version)) {
     throw new UnsafeInputError(
-      `Unsafe extension version: "${version}". Versions must be alphanumeric (dot, underscore, hyphen allowed).`,
+      `Unsafe extension version: ${quote(version)}. Versions must be alphanumeric (dot, underscore, hyphen allowed).`,
     )
   }
 }
@@ -119,7 +120,7 @@ export function validateDataType(dataType: string): void {
   if (SAFE_QUOTED_TYPE_RE.test(dataType)) return
   if (SAFE_ENUM_TYPE_RE.test(dataType)) return
   throw new UnsafeInputError(
-    `Unsafe CAST data type: "${dataType}". Data types must be standard SQL type identifiers.`,
+    `Unsafe CAST data type: ${quote(dataType)}. Data types must be standard SQL type identifiers.`,
   )
 }
 
@@ -144,7 +145,7 @@ const SAFE_OPERATOR_RE = /^[+\-*/<>=~!@#%^&|?`]{1,4}$/
 export function validateOperator(operator: string): void {
   if (!SAFE_OPERATOR_RE.test(operator)) {
     throw new UnsafeInputError(
-      `Unsafe SQL operator: "${operator}". Operators must be 1-4 punctuation characters.`,
+      `Unsafe SQL operator: ${quote(operator)}. Operators must be 1-4 punctuation characters.`,
     )
   }
 }

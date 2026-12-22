@@ -6,9 +6,10 @@ import type {
   TableRefNode,
 } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
-import { unsupportedFeature } from "../dialect/features.ts"
+import { enginesOf, unsupportedFeature, unsupportedForm } from "../dialect/features.ts"
 import type { DialectLike } from "../dialect/types.ts"
-import { InvalidQueryError, UnsupportedDialectFeatureError } from "../errors.ts"
+import type { Engine } from "../dialect/version.ts"
+import { InvalidQueryError } from "../errors.ts"
 import { AGGREGATE_FUNCTIONS } from "./function-tables.ts"
 
 export interface LockHints {
@@ -58,12 +59,13 @@ export function lockHints(
   if (lock.mode !== "UPDATE" && lock.mode !== "SHARE") {
     throw unsupportedFeature(dialect, "FOR_NO_KEY_UPDATE")
   }
-  const refuse = (what: string): never => {
-    throw new UnsupportedDialectFeatureError("mssql", `FOR ${lock.mode} ${what}`)
+  const refuse = (what: string, runsOn: readonly Engine[] = []): never => {
+    throw unsupportedForm(dialect, `FOR ${lock.mode} ${what}`, runsOn)
   }
   if (node.setOp) refuse("with a set operation")
-  if (node.distinct || node.distinctOn) refuse("with DISTINCT")
-  if (node.groupBy.length > 0 || node.having) refuse("with GROUP BY or HAVING")
+  if (node.distinct || node.distinctOn) refuse("with DISTINCT", enginesOf(["mysql"]))
+  if (node.groupBy.length > 0 || node.having)
+    refuse("with GROUP BY or HAVING", enginesOf(["mysql"]))
   const calls = new GroupedCalls()
   for (const column of node.columns) calls.visitExpression(column)
   for (const term of node.orderBy) calls.visitExpression(term.expr)
@@ -84,6 +86,7 @@ export function lockHints(
     if (nullable.has(source)) {
       refuse(
         `on "${name}", the side of an outer join that may have no row (name the other tables in \`of\`)`,
+        enginesOf(["mysql"]),
       )
     }
     tables.add(source)

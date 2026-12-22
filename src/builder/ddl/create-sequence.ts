@@ -6,14 +6,14 @@ import type { CreateSequenceNode, DropSequenceNode } from "../../ast/ddl-nodes.t
  *
  * Quick reference:
  *
- * - `.ifNotExists()` — PG only on `CREATE SEQUENCE`. MSSQL has no
+ * - `.ifNotExists()` — PG and MariaDB. MSSQL has no
  *   first-class form (use `IF NOT EXISTS(SELECT * FROM sys.sequences …)`
  *   wrapper); SQLite / MySQL have no sequences at all and the printer
  *   refuses both at the feature-matrix gate.
  * - `.dataType("bigint")` — `AS <type>`. PG and MSSQL both accept
  *   `smallint` / `integer` / `bigint`; PG also accepts the
  *   `bigserial`-style identity types. Defaults to engine default
- *   (PG: bigint; MSSQL: bigint).
+ *   (PG: bigint; MSSQL: bigint). MariaDB accepts it from 11.5.
  * - `.increment(n)` — step; may be negative to count downwards.
  * - `.minValue(n)` / `.noMinValue()` / `.maxValue(n)` / `.noMaxValue()`
  *   — bounds. Default is engine-defined (PG: minimum / maximum of the
@@ -117,8 +117,8 @@ export function createSequence(name: string, schema?: string): CreateSequenceBui
 /**
  * Immutable builder for {@link DropSequenceNode}.
  *
- * - `.ifExists()` — PG / MSSQL both accept (MSSQL added it in 2016).
- * - `.cascade()` — PG only; MSSQL has no cascade on DROP SEQUENCE
+ * - `.ifExists()` — PG, MSSQL and MariaDB.
+ * - `.cascade()` — PG only; the others have no cascade on DROP SEQUENCE
  *   (sequences aren't referentially linked the way tables are).
  *
  * @experimental

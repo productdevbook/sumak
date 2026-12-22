@@ -12,6 +12,7 @@ import type {
   Row,
 } from "../driver/types.ts"
 import { abortError, withSignal } from "../driver/types.ts"
+import { ResultDecodeError } from "../errors.ts"
 import { parseJsonText } from "../utils/json-text.ts"
 import { bufferOf } from "./buffer.ts"
 import { once as oncePer } from "./init.ts"
@@ -138,7 +139,16 @@ function jsonColumns(fields: unknown, { jsonText, json = [] }: Hints): string[] 
 function parseJson(row: Row, columns: readonly string[]): Row {
   for (const name of columns) {
     const value = row[name]
-    if (typeof value === "string") row[name] = parseJsonText(value)
+    if (typeof value !== "string") continue
+    try {
+      row[name] = parseJsonText(value)
+    } catch {
+      throw new ResultDecodeError({
+        codec: "json",
+        reason: "the text is not valid JSON",
+        column: name,
+      })
+    }
   }
   return row
 }

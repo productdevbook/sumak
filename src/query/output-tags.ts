@@ -110,12 +110,8 @@ export const jsonTextCodec: Codec<unknown> = {
     if (typeof value !== "string") return value
     try {
       return parseJsonText(value)
-    } catch (error) {
-      throw new ResultDecodeError({
-        codec: "json",
-        reason: "the text is not valid JSON",
-        cause: error,
-      })
+    } catch {
+      throw new ResultDecodeError({ codec: "json", reason: "the text is not valid JSON" })
     }
   },
 }

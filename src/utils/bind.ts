@@ -1,4 +1,5 @@
-import { UnsupportedDialectFeatureError, InvalidParameterError } from "../errors.ts"
+import { unsupportedForm } from "../dialect/features.ts"
+import { InvalidParameterError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
 
 /** A value that was handed over on purpose: `sql.json()`, `sql.array()` or a write to a JSON column. */
@@ -92,7 +93,7 @@ export function bindParam(value: unknown, position: number, dialect: SQLDialect)
           message: `parameter ${position}: sql.array() takes an array`,
         })
       }
-      throw new UnsupportedDialectFeatureError(dialect, "an array parameter")
+      throw unsupportedForm(dialect, "an array parameter", ["pg"])
     }
     return elements(value.value, position)
   }

@@ -12,6 +12,7 @@ import type {
 } from "../driver/types.ts"
 import { abortError, withSignal } from "../driver/types.ts"
 import { InvalidConfigError, TransactionRolledBackError } from "../errors.ts"
+import { echo } from "../utils/quote.ts"
 import { once as oncePer } from "./init.ts"
 import { lend } from "./lend.ts"
 import { writeCopy } from "./pg-copy.ts"
@@ -222,7 +223,7 @@ function namesOf(options: PgDriverOptions): NamedStatements | undefined {
   const { max = 256 } = options.namedStatements ?? {}
   if (!Number.isSafeInteger(max) || max < 1) {
     throw new InvalidConfigError(
-      `namedStatements.max must be a positive integer, got ${String(max)}; use namedStatements: false to keep none`,
+      `namedStatements.max must be a positive integer, got ${echo(max)}; use namedStatements: false to keep none`,
       "namedStatements",
     )
   }

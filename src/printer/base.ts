@@ -58,17 +58,17 @@ import type {
 } from "../ast/nodes.ts"
 import { assertConstantTarget } from "../ast/parameterless.ts"
 import { isPlaceholder } from "../builder/compiled.ts"
-import { assertFeature, unsupportedFeature } from "../dialect/features.ts"
+import { assertFeature, unsupportedFeature, unsupportedForm } from "../dialect/features.ts"
 import type { DialectLike } from "../dialect/types.ts"
 import type { Engine } from "../dialect/version.ts"
 import {
   InvalidExpressionError,
-  UnsupportedDialectFeatureError,
   InvalidNodeError,
   InternalError,
   UnsafeInputError,
   assertNever,
 } from "../errors.ts"
+import type { UnsupportedDialectFeatureError } from "../errors.ts"
 import { LateValue } from "../plugin/late-bound.ts"
 import { encodeParam } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
@@ -78,6 +78,7 @@ import { quoteAlias, quoteIdentifier, quoteTableRef } from "../utils/identifier.
 import { jsonElementSql } from "../utils/json-element.ts"
 import { assertValuesRows } from "../utils/limits.ts"
 import { formatParam } from "../utils/param.ts"
+import { quote } from "../utils/quote.ts"
 import { hasParamSentinel, resolveRawSentinels } from "../utils/raw-sentinel.ts"
 import {
   collationName,
@@ -377,9 +378,10 @@ export class BasePrinter implements Printer {
 
   protected printSetOperand(query: SelectNode): string {
     if (this.dialect !== "pg" && hasDistinctOn(query)) {
-      throw new UnsupportedDialectFeatureError(
-        this.engine,
+      throw unsupportedForm(
+        this.info,
         "DISTINCT ON in a set operation (name the query with .as() and select from it)",
+        ["pg"],
       )
     }
     const print = (): string => this.printSelect(withoutCtes(query))
@@ -1170,10 +1172,7 @@ export class BasePrinter implements Printer {
       // all reject the keyword at parse. The operand-reorder rewrite
       // depends on GREATEST/LEAST (itself not portable), so refuse
       // rather than silently change semantics.
-      throw new UnsupportedDialectFeatureError(
-        this.dialect,
-        "BETWEEN SYMMETRIC (PG-only — rewrite to (expr BETWEEN LEAST(a,b) AND GREATEST(a,b)) or use OR)",
-      )
+      throw unsupportedFeature(this.info, "BETWEEN_SYMMETRIC")
     }
     const neg = node.negated ? "NOT " : ""
     const sym = node.symmetric ? " SYMMETRIC" : ""
@@ -1349,6 +1348,16 @@ export class BasePrinter implements Printer {
     const list = columns.map((c) => quoteIdentifier(c, this.dialect)).join(", ")
     const alias = `AS ${quoteAlias(source.alias, this.dialect)}`
     return list === "" ? alias : `${alias}(${list})`
+  }
+
+  protected unsupportedExtract(field: string): UnsupportedDialectFeatureError {
+    const runsOn: readonly Engine[] =
+      field === "WEEK"
+        ? ["pg", "mysql", "mariadb", "mssql"]
+        : field === "ISOYEAR"
+          ? ["pg", "mysql", "mariadb"]
+          : ["pg"]
+    return unsupportedForm(this.info, `EXTRACT(${field} FROM …)`, runsOn)
   }
 
   /**
@@ -1798,7 +1807,7 @@ export function pgJsonPathSegments(path: string): string[] {
     //   line-oriented; don't let a path smuggle one through.
     if (p.length === 0 || /["',{}\\\n\r]/.test(p)) {
       throw new UnsafeInputError(
-        `Invalid JSON path segment ${JSON.stringify(p)} — segments must be non-empty ` +
+        `Invalid JSON path segment ${quote(p)} — segments must be non-empty ` +
           "and must not contain quote, comma, brace, backslash, or newline characters.",
       )
     }

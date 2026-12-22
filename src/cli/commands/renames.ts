@@ -1,6 +1,7 @@
 import type { SchemaLike } from "../../migrate/diff.ts"
 import { likelyRenames, pairRenames } from "../../migrate/renames.ts"
 import type { SchemaSnapshot } from "../../migrate/snapshot.ts"
+import { quote } from "../../utils/quote.ts"
 import type { Flags } from "../args.ts"
 import type { Context } from "../context.ts"
 import { CliError } from "../errors.ts"
@@ -47,7 +48,7 @@ export function renamesOf({ config }: Pick<Context, "config">, flags: Flags = {}
   const tables = merged("rename-table", renames?.tables)
   const dropped = listOf(flags, "no-rename")
   for (const column of dropped) {
-    if (!isColumn(column)) throw usage(`--no-rename takes users.fullname, got "${column}"`)
+    if (!isColumn(column)) throw usage(`--no-rename takes users.fullname, got ${quote(column)}`)
     if (Object.hasOwn(columns, column)) {
       throw usage(
         `${column} is renamed to ${columns[column]} and named by --no-rename; remove one of them`,

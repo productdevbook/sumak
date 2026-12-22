@@ -488,12 +488,13 @@ export type QueryEventKind = "query" | "execute" | "transaction"
 
 /**
  * What a statement does, read from its AST and never from its SQL text. A set operation is
- * `SELECT`, an upsert `INSERT`, and `db.softDelete()` / `db.restore()` are `UPDATE`.
+ * `SELECT`, an upsert `INSERT`, `db.softDelete()` / `db.restore()` are `UPDATE`, and
+ * `db.copyInto()` is `COPY` where it uses one, else `INSERT`.
  *
  * ```ts
  * import type { QueryEvent, QueryOperation } from "sumak"
  *
- * const writes: QueryOperation[] = ["INSERT", "UPDATE", "DELETE", "MERGE"]
+ * const writes: QueryOperation[] = ["INSERT", "UPDATE", "DELETE", "MERGE", "COPY"]
  * const isWrite = (event: QueryEvent) =>
  *   event.operation !== undefined && writes.includes(event.operation)
  * ```
@@ -504,6 +505,7 @@ export type QueryOperation =
   | "UPDATE"
   | "DELETE"
   | "MERGE"
+  | "COPY"
   | "EXPLAIN"
   | "BEGIN"
   | "COMMIT"

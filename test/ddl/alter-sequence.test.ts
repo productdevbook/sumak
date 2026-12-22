@@ -199,6 +199,39 @@ describe("ALTER SEQUENCE — MSSQL divergence", () => {
   })
 })
 
+describe("ALTER SEQUENCE — MariaDB", () => {
+  const db = sumak({
+    dialect: mysqlDialect({ flavor: "mariadb" }),
+    schema: defineSchema({ tables: {} }),
+  })
+
+  it("prints every option MariaDB has", () => {
+    const node = ddl(db)
+      .alterSequence("s")
+      .ifExists()
+      .increment(5)
+      .minValue(1)
+      .maxValue(900)
+      .start(10)
+      .restartWith(20)
+      .noCache()
+      .noCycle()
+      .build()
+    expect(compileDDL(db, node).sql).toBe(
+      "ALTER SEQUENCE IF EXISTS `s` INCREMENT BY 5 MINVALUE 1 MAXVALUE 900 START WITH 10 RESTART WITH 20 NOCACHE NOCYCLE",
+    )
+  })
+
+  it("refuses AS and OWNED BY and names PostgreSQL", () => {
+    expect(() => compileDDL(db, ddl(db).alterSequence("s").dataType("bigint").build())).toThrow(
+      /is not supported in mariadb\. Run on pg\.$/,
+    )
+    expect(() => compileDDL(db, ddl(db).alterSequence("s").ownedByNone().build())).toThrow(
+      /is not supported in mariadb\. Run on pg\.$/,
+    )
+  })
+})
+
 describe("ALTER SEQUENCE — MySQL / SQLite refusal", () => {
   it("MySQL refuses ALTER SEQUENCE", () => {
     const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: {} }) })

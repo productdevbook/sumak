@@ -12,13 +12,12 @@ import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { CompiledQueryFn } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
 import type { Supports } from "../dialect/features.ts"
-import { assertFeature } from "../dialect/features.ts"
+import { assertFeature, unsupportedForm } from "../dialect/features.ts"
 import type { OneOptions, RunOptions, StreamOptions } from "../driver/execute.ts"
 import { assertStandardSchema } from "../driver/row-validation.ts"
 import { assertLabel } from "../driver/statement.ts"
 import type { ExecuteResult } from "../driver/types.ts"
 import {
-  UnsupportedDialectFeatureError,
   EmptyQueryError,
   ConflictingClausesError,
   InvalidQueryError,
@@ -28,6 +27,7 @@ import type { Problem } from "../schema/schema-types.ts"
 import type { StandardSchemaOutput, StandardSchemaV1 } from "../schema/standard-schema.ts"
 import type { SelectRow } from "../schema/types.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
+import { echo } from "../utils/quote.ts"
 import { parseTableRef } from "../utils/table-ref.ts"
 import { BATCH, batchEntry, plainInsert } from "./batch-item.ts"
 import type { BatchEntry, WriteOutcome } from "./batch-item.ts"
@@ -196,7 +196,7 @@ export class InsertBuilder<
     if (where === undefined) return {}
     const dialect = this.#ctx.dialect.name
     if (dialect !== "pg" && dialect !== "sqlite") {
-      throw new UnsupportedDialectFeatureError(dialect, "onConflict(columns, { where })")
+      throw unsupportedForm(dialect, "onConflict(columns, { where })", ["pg", "sqlite"])
     }
     const node = predicateOf(
       where,
@@ -262,9 +262,7 @@ export class InsertBuilder<
     const strategy = (options as unknown as { strategy?: unknown } | undefined)?.strategy
     if (strategy !== undefined) {
       if (strategy !== "unnest") {
-        throw new InvalidArgumentError(
-          `values(): strategy takes "unnest", got ${String(strategy)}.`,
-        )
+        throw new InvalidArgumentError(`values(): strategy takes "unnest", got ${echo(strategy)}.`)
       }
       assertFeature(this.#ctx.dialect.name, "PG_ARRAY_FNS")
     }
@@ -684,9 +682,10 @@ export class InsertBuilder<
       checkIdentityWrites(target, columns, st.overriding)
       const missing = rows.some((row) => row.length !== columns.length)
       if (missing && this.#ctx.dialect.name === "sqlite") {
-        throw new UnsupportedDialectFeatureError(
+        throw unsupportedForm(
           "sqlite",
           ".values() rows that omit different columns (SQLite has no DEFAULT in VALUES: give every row the same columns, or insert the rows separately)",
+          ["pg", "mysql", "mariadb", "mssql"],
         )
       }
       values = rows.map((row) => {
@@ -751,17 +750,19 @@ export class InsertBuilder<
       return
     }
     if (action.kind === "update" && action.where) {
-      throw new UnsupportedDialectFeatureError(
+      throw unsupportedForm(
         "mysql",
         ".doUpdate(set, where) (ON DUPLICATE KEY UPDATE cannot take a condition)",
+        ["pg", "sqlite", "mssql"],
       )
     }
     if (action.kind === "nothing") {
       const column = target?.columns?.[0] ?? node.columns[0]
       if (column === undefined) {
-        throw new UnsupportedDialectFeatureError(
+        throw unsupportedForm(
           "mysql",
           ".doNothing() without a conflict target (pass a target to onConflict([...]))",
+          ["pg", "sqlite"],
         )
       }
       node.onDuplicateKeyUpdate = [

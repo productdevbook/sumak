@@ -1,8 +1,13 @@
 # Migrating sumak
 
-Seven guides, newest first: [0.8 to 0.9](#08-to-09), [0.7 to 0.8](#07-to-08), [0.6 to 0.7](#06-to-07), [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.3 to 0.4](#03-to-04) and [0.2 to 0.3](#02-to-03). Code marked **Before** is the old version. Code marked **After** compiles against the new one.
+Eight guides, newest first: [0.9 to 1.0](#09-to-10), [0.8 to 0.9](#08-to-09), [0.7 to 0.8](#07-to-08), [0.6 to 0.7](#06-to-07), [0.5 to 0.6](#05-to-06), [0.4 to 0.5](#04-to-05), [0.3 to 0.4](#03-to-04) and [0.2 to 0.3](#02-to-03). Code marked **Before** is the old version. Code marked **After** compiles against the new one.
 
 - [From 0.3 with the codemod](#from-03-with-the-codemod)
+- [0.9 to 1.0](#09-to-10)
+  - [Values on errors](#values-on-errors)
+  - [Error messages](#error-messages)
+  - [Names a database refuses](#names-a-database-refuses)
+  - [The operation of db.copyInto()](#the-operation-of-dbcopyinto)
 - [0.8 to 0.9](#08-to-09)
   - [The config takes the sumak instance](#the-config-takes-the-sumak-instance)
   - [Statements that lose data need --yes](#statements-that-lose-data-need---yes)
@@ -103,6 +108,61 @@ Commit first, and give it the whole project at once: a schema and the queries th
 Every other change it finds it leaves as it is, and prints the file, the line and the heading of this page. It does the same with a change of the table when it cannot be certain. `camelCase()` is rewritten only when the paths hold exactly one `defineSchema()` with every table and column written out and no views, functions, triggers or policies, every `sumak()` lists the plugin, and no file imports kysely; otherwise the output says what stands in the way.
 
 It does not read `.vue`, `.svelte` and `.astro` files, and names those that import sumak. Look for `sumak migrate up` and `sumak generate` in shell scripts and CI files yourself.
+
+## 0.9 to 1.0
+
+### Values on errors
+
+**A `ValidationError` of `validators()` has no `value` by default**, because an error often ends in a log. `errors: { params: true }` turns it on, as it does `DbError.params`.
+
+**Before**
+
+```ts old
+if (error instanceof ValidationError) console.log(error.table, error.column, error.value)
+```
+
+**After**
+
+```ts
+import { defineSchema, sumak, text, validators } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const db = sumak({
+  dialect: pgDialect(),
+  schema: defineSchema({ tables: { users: { email: text().notNull() } } }),
+  errors: { params: true },
+  plugins: [validators({ users: true })],
+})
+```
+
+A `ResultDecodeError` for a column with invalid JSON has no `cause` any more, because the error of the runtime quotes the text of the row. `table`, `column`, `codec` and `reason` are as before. `mysql2Driver` throws it too where it parses the JSON of a MariaDB column; that was a `DbError`.
+
+### Error messages
+
+Read `error.code` and the fields, not the message. These messages changed:
+
+- Text from run time, such as an option name, a column name of a request or an odd CLI argument, is in double quotes, escaped and cut at 80 characters.
+- SQL in a message is cut at 200 characters. `sql` of `NotFoundError`, `TooManyRowsError`, `DbError` and `MigrationStepError` is the whole statement.
+- An `UnsupportedDialectFeatureError` says what to do and which databases run the statement, and `alternatives` holds those databases. On the MariaDB flavor it says `mariadb`, not `mysql`:
+
+```text
+0.9: TRUNCATE TABLE (SQLite has no TRUNCATE — use `db.deleteFrom(t).allRows()`) is not supported in sqlite
+1.0: TRUNCATE TABLE is not supported in sqlite 3.45. Use DELETE without a WHERE and `.allRows()`. Run on pg, mysql, mariadb or mssql.
+```
+
+### Names a database refuses
+
+A NUL character in a table, column or alias name throws `UnsafeInputError` when the query is compiled, on every dialect. A character above U+FFFF, such as an emoji, throws on MySQL and MariaDB. Rename the alias.
+
+### The operation of db.copyInto()
+
+An event of `db.copyInto()` has the operation `COPY` where the driver sends one; it was `INSERT`. The OpenTelemetry span is then named `COPY users`. Add it where a listener lists the writes, and to a `switch` over `QueryOperation` that must be complete:
+
+```ts
+import type { QueryOperation } from "sumak"
+
+const writes: QueryOperation[] = ["INSERT", "UPDATE", "DELETE", "MERGE", "COPY"]
+```
 
 ## 0.8 to 0.9
 

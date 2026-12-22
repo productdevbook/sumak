@@ -689,7 +689,7 @@ export interface DropSequenceNode {
  * `ALTER SEQUENCE` — change a sequence's properties post-creation. The
  * common workflows are resetting the current value (`RESTART [WITH n]`),
  * changing the increment / start, retuning the cache size, or toggling
- * cycle behaviour. PG and MSSQL both ship the statement; MySQL and
+ * cycle behaviour. PG, MSSQL and MariaDB ship the statement; MySQL and
  * SQLite have no sequence object at all — the printer refuses via the
  * `SEQUENCES` feature flag.
  *
@@ -700,23 +700,23 @@ export interface DropSequenceNode {
  *       [INCREMENT [BY] <step>]
  *       [MINVALUE <n> | NO MINVALUE]
  *       [MAXVALUE <n> | NO MAXVALUE]
- *       [START [WITH] <n>]                     -- PG only on ALTER
+ *       [START [WITH] <n>]                     -- PG and MariaDB on ALTER
  *       [RESTART [[WITH] <n>]]
- *       [CACHE <n> | NO CACHE]                 -- NO CACHE is MSSQL-only
+ *       [CACHE <n> | NO CACHE]                 -- NO CACHE: not PG
  *       [CYCLE | NO CYCLE]
  *       [OWNED BY { table.column | NONE }]     -- PG only
  *
  * Divergence the printer handles:
  *
- *  - `IF EXISTS` — PG only on `ALTER SEQUENCE`. MSSQL has no first-class
+ *  - `IF EXISTS` — PG and MariaDB on `ALTER SEQUENCE`. MSSQL has no first-class
  *    form on this statement and the printer refuses.
  *  - `AS <int_type>` — PG only on `ALTER SEQUENCE`. MSSQL has no
  *    grammar for changing the data type after creation; the printer
  *    refuses if set there.
- *  - `START WITH` — PG only on `ALTER SEQUENCE`. MSSQL has no
+ *  - `START WITH` — PG and MariaDB on `ALTER SEQUENCE`. MSSQL has no
  *    equivalent on ALTER (set it at CREATE time or via `RESTART`).
  *  - `OWNED BY` — PG only.
- *  - `NO CACHE` — MSSQL form. PG has no `NO CACHE` keyword on ALTER;
+ *  - `NO CACHE` — MSSQL form, `NOCACHE` on MariaDB. PG has no `NO CACHE` keyword on ALTER;
  *    pass `cache: 1` (the implicit minimum) instead.
  *  - `minValue` / `maxValue`: `null` → `NO MINVALUE` / `NO MAXVALUE`,
  *    `undefined` → leave unchanged.
@@ -735,7 +735,7 @@ export interface AlterSequenceNode {
   name: string
   schema?: string
   /**
-   * `IF EXISTS` — PG only on `ALTER SEQUENCE`. MSSQL has no first-class
+   * `IF EXISTS` — PG and MariaDB on `ALTER SEQUENCE`. MSSQL has no first-class
    * form; the printer refuses if set on that dialect.
    */
   ifExists?: boolean
@@ -752,7 +752,7 @@ export interface AlterSequenceNode {
   /** `MAXVALUE <n>` when a number; `null` → `NO MAXVALUE`; `undefined` → unchanged. */
   maxValue?: number | null
   /**
-   * `START WITH <n>` — PG only on `ALTER SEQUENCE`. Note that PG only
+   * `START WITH <n>` — PG and MariaDB on `ALTER SEQUENCE`. Note that PG only
    * applies this to the sequence's *recorded start*; the next value
    * produced is still determined by the current sequence state until a
    * `RESTART` is issued. MSSQL has no `START WITH` clause on `ALTER
@@ -767,7 +767,7 @@ export interface AlterSequenceNode {
    */
   restart?: true | { value: number }
   /**
-   * `CACHE <n>` when a number; `null` → `NO CACHE` (MSSQL only — PG
+   * `CACHE <n>` when a number; `null` → `NO CACHE` (MSSQL and MariaDB — PG
    * has no `NO CACHE` keyword on ALTER); `undefined` → unchanged.
    */
   cache?: number | null

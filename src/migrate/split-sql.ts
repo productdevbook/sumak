@@ -1,5 +1,6 @@
 import type { SQLDialect } from "../types.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
+import { quote } from "../utils/quote.ts"
 import { MigrationFileError } from "./file-errors.ts"
 
 /** What {@link splitMigrationSql} finds in a migration file. */
@@ -87,9 +88,9 @@ export function parseMigrationSql(input: string, file?: string, dialect?: SQLDia
       continue
     }
     if (!line.startsWith("-- sumak:")) continue
-    if (!HEADER.test(line)) throw new MigrationFileError(`unknown line "${line}"`, file)
+    if (!HEADER.test(line)) throw new MigrationFileError(`unknown line ${quote(line)}`, file)
     if (hasSql(text.slice(0, start)) || markers.length > 0) {
-      throw new MigrationFileError(`"${line}" must stand before the first statement`, file)
+      throw new MigrationFileError(`${quote(line)} must stand before the first statement`, file)
     }
     headers.push(line)
     body = at

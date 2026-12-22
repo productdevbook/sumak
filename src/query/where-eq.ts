@@ -1,4 +1,5 @@
 import { EmptyQueryError, InvalidArgumentError } from "../errors.ts"
+import { quote } from "../utils/quote.ts"
 import { and, column } from "./expression.ts"
 import type { Expression } from "./expression.ts"
 import type { ScopeSource } from "./known-columns.ts"
@@ -25,7 +26,9 @@ export function equalities(values: unknown, source: ScopeSource): Expression<boo
   return and(
     ...entries.map(([name, value]) => {
       if (value === undefined) {
-        throw new InvalidArgumentError(`whereEq: "${name}" is undefined; omit the key or pass null`)
+        throw new InvalidArgumentError(
+          `whereEq: ${quote(name)} is undefined; omit the key or pass null`,
+        )
       }
       const own = column<unknown>(name, source.alias)
       return value === null ? own.isNull() : own.eq(value as {})

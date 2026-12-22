@@ -3,6 +3,7 @@ import type { ExpressionNode } from "../ast/nodes.ts"
 import type { Expression } from "../ast/typed-expression.ts"
 import { InvalidSchemaError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
+import { quote } from "../utils/quote.ts"
 import {
   arrayCodec,
   bigintCodec,
@@ -674,7 +675,7 @@ function withIdentity(
   for (const key of Object.keys(given)) {
     if (!IDENTITY_KEYS.includes(key)) {
       throw new InvalidSchemaError(
-        `${method}: unknown option "${key}"; it takes ${IDENTITY_KEYS.join(", ")}`,
+        `${method}: unknown option ${quote(key)}; it takes ${IDENTITY_KEYS.join(", ")}`,
       )
     }
   }
@@ -920,7 +921,7 @@ export function customType<D extends { data: unknown; config?: unknown }>(spec: 
   for (const key of Object.keys(spec)) {
     if (key !== "dataType" && key !== "codec") {
       throw new InvalidSchemaError(
-        `customType: unknown option "${key}"; it takes dataType and codec`,
+        `customType: unknown option ${quote(key)}; it takes dataType and codec`,
       )
     }
   }

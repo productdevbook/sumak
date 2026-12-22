@@ -1,5 +1,6 @@
 import { DbError, InvalidArgumentError, SumakError } from "../errors.ts"
 import type { DbErrorKind } from "../errors.ts"
+import { echo } from "../utils/quote.ts"
 import { isTimeout } from "./limit.ts"
 import type { Limit } from "./limit.ts"
 import { readNativeError } from "./native-error.ts"
@@ -44,7 +45,7 @@ export function retryPolicy(options: RetryOptions | undefined): RetryPolicy | un
   const { attempts, backoffMs = (n: number) => 20 * 2 ** n } = options
   if (!Number.isSafeInteger(attempts) || attempts < 1) {
     throw new InvalidArgumentError(
-      `retry.attempts must be an integer from 1, got ${String(attempts)}.`,
+      `retry.attempts must be an integer from 1, got ${echo(attempts)}.`,
     )
   }
   if (typeof backoffMs !== "function") {
@@ -109,7 +110,7 @@ export async function runWithRetry<T>(
       const ms = backoffMs(attempt)
       if (!isTimeout(Math.ceil(ms))) {
         throw new InvalidArgumentError(
-          `retry.backoffMs(${attempt}) must return a number from 0 to 2147483647, got ${String(ms)}.`,
+          `retry.backoffMs(${attempt}) must return a number from 0 to 2147483647, got ${echo(ms)}.`,
           { cause: error },
         )
       }

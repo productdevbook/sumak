@@ -1,4 +1,5 @@
 import type { SQLDialect } from "../types.ts"
+import { echo } from "../utils/quote.ts"
 import { MigrationFileError, MigrationHistoryError } from "./file-errors.ts"
 import { isSchemaSnapshot } from "./snapshot.ts"
 import type { SchemaSnapshot } from "./snapshot.ts"
@@ -32,13 +33,13 @@ export function parseSnapshotFile(name: string, text: string, dialect: SQLDialec
   }
   if (value.version !== VERSION) {
     throw new MigrationFileError(
-      `has version ${String(value.version)}, this release of sumak reads version ${VERSION}`,
+      `has version ${echo(value.version)}, this release of sumak reads version ${VERSION}`,
       name,
     )
   }
   if (value.dialect !== dialect) {
     throw new MigrationFileError(
-      `is a snapshot for ${String(value.dialect)}, the schema is for ${dialect}`,
+      `is a snapshot for ${echo(value.dialect)}, the schema is for ${dialect}`,
       name,
     )
   }

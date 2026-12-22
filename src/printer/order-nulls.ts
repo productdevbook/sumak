@@ -5,7 +5,10 @@ import type {
   OrderByNode,
   SelectNode,
 } from "../ast/nodes.ts"
-import { InvalidQueryError, UnsupportedDialectFeatureError } from "../errors.ts"
+import { unsupportedForm } from "../dialect/features.ts"
+import type { Engine } from "../dialect/version.ts"
+import { InvalidQueryError } from "../errors.ts"
+import type { UnsupportedDialectFeatureError } from "../errors.ts"
 
 /**
  * MySQL, MariaDB and SQL Server sort NULL as the smallest value, so `ASC NULLS FIRST` and
@@ -78,19 +81,20 @@ export function withResolvedNullKeys(node: SelectNode): SelectNode {
 export function assertFrameKeys(
   orderBy: readonly OrderByNode[],
   frame: FrameSpec | undefined,
-  dialect: string,
+  dialect: Engine,
 ): void {
   if (frame?.kind !== "RANGE" || !orderBy.some(needsNullKey)) return
   if ([frame.start, frame.end].some((b) => b?.type === "preceding" || b?.type === "following")) {
-    throw new UnsupportedDialectFeatureError(
+    throw unsupportedForm(
       dialect,
       "NULLS FIRST/LAST in a RANGE frame with an offset (it is printed as a second sort key, and such a frame takes one)",
+      ["pg", "sqlite"],
     )
   }
 }
 
 /** The same check for the WINDOW clause, where a window may take its order from another. @internal */
-export function assertNamedFrameKeys(windows: readonly NamedWindow[], dialect: string): void {
+export function assertNamedFrameKeys(windows: readonly NamedWindow[], dialect: Engine): void {
   const byName = new Map(windows.map((w) => [w.name, w]))
   for (const window of windows) {
     let source: NamedWindow | undefined = window
@@ -104,9 +108,10 @@ export function assertNamedFrameKeys(windows: readonly NamedWindow[], dialect: s
 }
 
 /** @internal */
-export function ordinalNullKey(dialect: string): UnsupportedDialectFeatureError {
-  return new UnsupportedDialectFeatureError(
+export function ordinalNullKey(dialect: Engine): UnsupportedDialectFeatureError {
+  return unsupportedForm(
     dialect,
     "NULLS FIRST/LAST on a column position (inside an expression a number is a value; sort by the column)",
+    ["pg", "sqlite"],
   )
 }

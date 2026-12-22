@@ -1796,12 +1796,10 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: [1],
     },
     mysql: {
-      unsupported:
-        "#> JSON path operator — use JSON_EXTRACT(expr, '$.a.b') or chained '->' on MySQL",
+      unsupported: "#> JSON path operator",
     },
     sqlite: {
-      unsupported:
-        "#> JSON path operator — use json_extract(expr, '$.a.b') or chained '->' on SQLite",
+      unsupported: "#> JSON path operator",
     },
     mssql: {
       sql: "SELECT (SELECT CASE [type] WHEN 0 THEN N'null' WHEN 1 THEN N'\"' + STRING_ESCAPE([value], 'json') + N'\"' ELSE [value] END FROM OPENJSON(CASE WHEN ISJSON([j]) = 1 THEN [j] END, N'$.\"a\"') WHERE [key] = N'b') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
@@ -1816,12 +1814,10 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: [1],
     },
     mysql: {
-      unsupported:
-        "#>> JSON path operator — use JSON_EXTRACT(expr, '$.a.b') or chained '->' on MySQL",
+      unsupported: "#>> JSON path operator",
     },
     sqlite: {
-      unsupported:
-        "#>> JSON path operator — use json_extract(expr, '$.a.b') or chained '->' on SQLite",
+      unsupported: "#>> JSON path operator",
     },
     mssql: {
       sql: "SELECT (SELECT [value] FROM OPENJSON(CASE WHEN ISJSON([j]) = 1 THEN [j] END, N'$.\"a\"') WHERE [key] = N'b') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
@@ -1896,12 +1892,10 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: [1],
     },
     mysql: {
-      unsupported:
-        "#> JSON path operator — use JSON_EXTRACT(expr, '$.a.b') or chained '->' on MySQL",
+      unsupported: "#> JSON path operator",
     },
     sqlite: {
-      unsupported:
-        "#> JSON path operator — use json_extract(expr, '$.a.b') or chained '->' on SQLite",
+      unsupported: "#> JSON path operator",
     },
     mssql: {
       sql: "SELECT (SELECT CASE [type] WHEN 0 THEN N'null' WHEN 1 THEN N'\"' + STRING_ESCAPE([value], 'json') + N'\"' ELSE [value] END FROM OPENJSON(CASE WHEN ISJSON([j]) = 1 THEN [j] END, N'$.\"a\"') WHERE [key] = N'b') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
@@ -1916,12 +1910,10 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: [1],
     },
     mysql: {
-      unsupported:
-        "#>> JSON path operator — use JSON_EXTRACT(expr, '$.a.b') or chained '->' on MySQL",
+      unsupported: "#>> JSON path operator",
     },
     sqlite: {
-      unsupported:
-        "#>> JSON path operator — use json_extract(expr, '$.a.b') or chained '->' on SQLite",
+      unsupported: "#>> JSON path operator",
     },
     mssql: {
       sql: "SELECT (SELECT [value] FROM OPENJSON(CASE WHEN ISJSON([j]) = 1 THEN [j] END, N'$.\"a\"') WHERE [key] = N'b') AS [v] FROM [fn_rows] WHERE ([id] = @p0)",
@@ -2004,13 +1996,13 @@ export const FN_EXPECTED: Record<string, Record<"pg" | "mysql" | "sqlite" | "mss
       value: [[1, 2]],
     },
     mysql: {
-      unsupported: "ARRAY[...] literal (use JSON_ARRAY(...) or raw SQL for MySQL)",
+      unsupported: "ARRAY[...]",
     },
     sqlite: {
-      unsupported: "ARRAY[...] literal (SQLite has no array literal — use JSON arrays or raw SQL)",
+      unsupported: "ARRAY[...]",
     },
     mssql: {
-      unsupported: "ARRAY[...] literal (MSSQL has no array literal — use OPENJSON / table values)",
+      unsupported: "ARRAY[...]",
     },
   },
   arrayAppend: {

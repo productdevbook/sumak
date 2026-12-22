@@ -211,10 +211,13 @@ describe("bunSqlDriver takes its dialect from the adapter", () => {
     expect(capabilities).toMatchObject({ dialect, cancel, copy, stream: false, settings: true })
   })
 
-  it.each(["sqlite", undefined])("and refuses %s", (adapter) => {
+  it.each([
+    ["sqlite", '"sqlite"'],
+    [undefined, "undefined"],
+  ])("and refuses %s", (adapter, shown) => {
     const make = () => bunSqlDriver(mockSql(adapter).client)
     expect(make).toThrow(InvalidConfigError)
-    expect(make).toThrow(`this one is for ${adapter}`)
+    expect(make).toThrow(`this one is for ${shown}`)
   })
 })
 

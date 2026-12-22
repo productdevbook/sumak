@@ -1,5 +1,6 @@
 import { InvalidConfigError } from "../errors.ts"
 import { MysqlPrinter } from "../printer/mysql.ts"
+import { echo } from "../utils/quote.ts"
 import { makeDialect, rejectOptions } from "./make.ts"
 import type { Branded, Dialect } from "./types.ts"
 
@@ -49,7 +50,7 @@ export function mysqlDialect<const O extends MysqlOptions = {}>(options?: O): Di
   const flavor = options?.flavor
   if (flavor !== undefined && flavor !== "mysql" && flavor !== "mariadb") {
     throw new InvalidConfigError(
-      `unknown MySQL flavor ${JSON.stringify(flavor)}; use "mysql" or "mariadb"`,
+      `unknown MySQL flavor ${echo(flavor)}; use "mysql" or "mariadb"`,
       "dialect.flavor",
     )
   }

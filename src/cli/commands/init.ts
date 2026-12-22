@@ -2,6 +2,7 @@ import { lstat, mkdir, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
 import type { SQLDialect } from "../../types.ts"
+import { quote } from "../../utils/quote.ts"
 import type { Flags } from "../args.ts"
 import { valueOf } from "../args.ts"
 import { withoutTransactions, withRange } from "../clients.ts"
@@ -75,7 +76,7 @@ async function answer<T extends string>(
   }
   const found = allowed.find((name) => name === given)
   if (found !== undefined) return found
-  throw new CliError("SUMAK_CLI_USAGE", `--${name}${where} is one of ${list}, not "${given}"`)
+  throw new CliError("SUMAK_CLI_USAGE", `--${name}${where} is one of ${list}, not ${quote(given)}`)
 }
 
 const exists = (path: string): Promise<boolean> =>

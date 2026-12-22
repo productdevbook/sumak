@@ -58,6 +58,20 @@ sumak doctor                              # check the config, the database and t
 
 `sumak migrate` without a subcommand is an error. `sumak sql` checks, types and builds [SQL files](./sql-files.md#below-typescript-71). What you asked for goes to stdout; progress, questions, warnings and errors go to stderr, with the password of a connection string masked.
 
+## Installing
+
+CI installs the package with these managers and runs the command on a SQLite file with each of them:
+
+| Installed with                         | Command                 |
+| -------------------------------------- | ----------------------- |
+| npm                                    | `npx sumak`             |
+| pnpm                                   | `pnpm exec sumak`       |
+| Yarn 4 with `nodeLinker: node-modules` | `yarn run sumak`        |
+| Bun                                    | `bunx --bun sumak`      |
+| npm, run by Deno                       | `deno run -A npm:sumak` |
+
+In a Deno project with `node_modules`, set `"nodeModulesDir": "manual"` in `deno.json`, so that `npm:sumak` is the installed version.
+
 ## Starting a project: `init`
 
 ```bash

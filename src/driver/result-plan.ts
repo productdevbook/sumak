@@ -240,12 +240,11 @@ function takeAggregates(
     assertWhole(value, packet, "json", key)
     try {
       row[key] = parseJsonText(value)
-    } catch (error) {
+    } catch {
       throw new ResultDecodeError({
         codec: "json",
         reason: "the text is not valid JSON",
         column: key,
-        cause: error,
       })
     }
   }

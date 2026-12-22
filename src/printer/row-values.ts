@@ -1,13 +1,19 @@
 import type { ExpressionNode } from "../ast/nodes.ts"
-import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
+import { unsupportedForm } from "../dialect/features.ts"
+import { InvalidExpressionError } from "../errors.ts"
 
 export type RowPair = readonly [left: ExpressionNode, right: ExpressionNode]
 
 function elementsOf(side: ExpressionNode): readonly ExpressionNode[] {
   if (side.type !== "tuple") {
-    throw new UnsupportedDialectFeatureError(
+    throw unsupportedForm(
       "mssql",
       `a tuple compared with ${side.type === "subquery" || side.type === "quantified" ? "a subquery" : "a value that is not a tuple"} (it is printed element by element; use EXISTS with a correlated condition)`,
+      side.type === "subquery"
+        ? ["pg", "mysql", "mariadb", "sqlite"]
+        : side.type === "quantified"
+          ? ["pg", "mysql", "mariadb"]
+          : ["pg"],
     )
   }
   return side.elements

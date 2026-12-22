@@ -1,4 +1,5 @@
 import { InvalidSchemaError } from "../errors.ts"
+import { quote } from "../utils/quote.ts"
 
 export type TablePrivilege =
   | "SELECT"
@@ -75,7 +76,7 @@ export function role(options: RoleOptions = {}): RoleDef {
     }
     if (!OPTION_KEYS.has(key)) {
       throw new InvalidSchemaError(
-        `role(): unknown option "${key}"; the options are ${[...OPTION_KEYS].join(", ")}`,
+        `role(): unknown option ${quote(key)}; the options are ${[...OPTION_KEYS].join(", ")}`,
       )
     }
   }
@@ -125,7 +126,7 @@ export function grant(privileges: Privilege | readonly Privilege[], table: strin
   for (const p of list) {
     if (p !== "ALL" && !TABLE_PRIVILEGES.includes(p)) {
       throw new InvalidSchemaError(
-        `grant(): "${String(p)}" is not a table privilege; use ${[...TABLE_PRIVILEGES, "ALL"].join(", ")}`,
+        `grant(): ${quote(String(p))} is not a table privilege; use ${[...TABLE_PRIVILEGES, "ALL"].join(", ")}`,
       )
     }
   }

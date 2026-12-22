@@ -1,6 +1,7 @@
 import type { Driver } from "../driver/types.ts"
 import { UnsafeInputError } from "../errors.ts"
 import { HISTORY_TABLE } from "../migrate/history-table.ts"
+import { quote as quoteInput } from "../utils/quote.ts"
 import { isDefaultName, ownType } from "./own-type.ts"
 import type { ReadType } from "./own-type.ts"
 import { generatedExpression, indexTerms, namedKeys } from "./sqlite-sql.ts"
@@ -371,9 +372,7 @@ function skipLiteral(s: string, start: number): number {
 function quote(name: string): string {
   // PRAGMA names aren't parameter-able. Guard with a strict whitelist.
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
-    throw new UnsafeInputError(
-      `introspectSqlite: refusing unsafe table name ${JSON.stringify(name)}`,
-    )
+    throw new UnsafeInputError(`introspectSqlite: refusing unsafe table name ${quoteInput(name)}`)
   }
   return `"${name}"`
 }

@@ -1,8 +1,8 @@
 import type { BeginNode, TclNode } from "../ast/tcl-nodes.ts"
+import { unsupportedForm, enginesOf } from "../dialect/features.ts"
 import {
   DbError,
   SumakError,
-  UnsupportedDialectFeatureError,
   TransactionNotSupportedError,
   NestedTransactionOptionsError,
   ConnectionNotSupportedError,
@@ -35,20 +35,22 @@ export type { TransactionOptions } from "./types.ts"
  * pass everywhere.
  */
 export function assertTransactionOptions(dialect: SQLDialect, options: TransactionOptions): void {
-  const refuse = (feature: string): never => {
-    throw new UnsupportedDialectFeatureError(dialect, `transaction option ${feature}`)
+  const refuse = (feature: string, ...dialects: readonly SQLDialect[]): never => {
+    throw unsupportedForm(dialect, `transaction option ${feature}`, enginesOf(dialects))
   }
   if (options.isolation !== undefined) {
-    if (dialect === "sqlite") refuse('"isolation"')
-    if (options.isolation === "SNAPSHOT" && dialect !== "mssql") refuse('isolation: "SNAPSHOT"')
+    if (dialect === "sqlite") refuse('"isolation"', "pg", "mysql", "mssql")
+    if (options.isolation === "SNAPSHOT" && dialect !== "mssql")
+      refuse('isolation: "SNAPSHOT"', "mssql")
   }
   if (options.readOnly === true && (dialect === "sqlite" || dialect === "mssql"))
-    refuse('"readOnly"')
-  if (options.deferrable === true && dialect !== "pg") refuse('"deferrable"')
-  if (options.consistentSnapshot === true && dialect !== "mysql") refuse('"consistentSnapshot"')
-  if (options.locking !== undefined && dialect !== "sqlite") refuse('"locking"')
+    refuse('"readOnly"', "pg", "mysql")
+  if (options.deferrable === true && dialect !== "pg") refuse('"deferrable"', "pg")
+  if (options.consistentSnapshot === true && dialect !== "mysql")
+    refuse('"consistentSnapshot"', "mysql")
+  if (options.locking !== undefined && dialect !== "sqlite") refuse('"locking"', "sqlite")
   if (options.settings !== undefined) {
-    if (dialect === "sqlite") refuse('"settings"')
+    if (dialect === "sqlite") refuse('"settings"', "pg", "mysql", "mssql")
     assertSettingValues(options.settings)
   }
 }

@@ -4,6 +4,7 @@ import { statementNameOf } from "../../src/driver/statement.ts"
 import type { PgDriverOptions, PgStatement } from "../../src/drivers/pg.ts"
 import { pgDriver } from "../../src/drivers/pg.ts"
 import { InvalidConfigError } from "../../src/errors.ts"
+import { echo } from "../../src/utils/quote.ts"
 import { usersDb } from "../driver/recording-driver.ts"
 
 const stalePlan = () =>
@@ -127,7 +128,7 @@ describe("pgDriver(pool, { namedStatements })", () => {
   it.each([0, -1, 1.5, Number.NaN, "5"])("refuses max: %s", (max) => {
     const make = () => pgDriver(new Client() as never, { namedStatements: { max: max as number } })
     expect(make).toThrow(InvalidConfigError)
-    expect(make).toThrow(`namedStatements.max must be a positive integer, got ${String(max)}`)
+    expect(make).toThrow(`namedStatements.max must be a positive integer, got ${echo(max)}`)
   })
 
   it("a statement the server refused to parse takes no place", async () => {

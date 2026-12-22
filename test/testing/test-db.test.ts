@@ -114,6 +114,23 @@ describe("testTransaction on PGlite", () => {
     await expect(add(t.db, "Late")).rejects.toBeInstanceOf(TransactionClosedError)
   })
 
+  it("rollback() undoes everything, and the end of the block does nothing more", async () => {
+    const db = await pglite()
+    const ran: string[] = []
+    {
+      await using t = await testTransaction(db)
+      t.db.afterRollback(() => ran.push("rollback"))
+      await add(t.db, "Ada")
+      await t.db.transaction((trx) => add(trx, "Grace"))
+      await t.rollback()
+      expect(await names(db)).toEqual([])
+      await expect(add(t.db, "Late")).rejects.toBeInstanceOf(TransactionClosedError)
+      await t.rollback()
+    }
+    expect(ran).toEqual(["rollback"])
+    expect(await names(db)).toEqual([])
+  })
+
   it("runs afterRollback() callbacks and no afterCommit() ones", async () => {
     const db = await pglite()
     const ran: string[] = []
@@ -137,7 +154,7 @@ describe("testTransaction on better-sqlite3", () => {
     })
     expect(await t.db.selectFrom("users").select("name").many()).toEqual([{ name: "Ada" }])
     await t[Symbol.asyncDispose]()
-    await t[Symbol.asyncDispose]()
+    await t.rollback()
     expect(await db.selectFrom("users").select("name").many()).toEqual([])
   })
 

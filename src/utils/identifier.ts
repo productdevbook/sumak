@@ -1,7 +1,9 @@
 import { capabilitiesFor } from "../dialect/capabilities.ts"
+import { unsupportedForm } from "../dialect/features.ts"
 import { MINIMUM_VERSIONS } from "../dialect/version.ts"
-import { IdentifierTooLongError, UnsupportedDialectFeatureError } from "../errors.ts"
+import { IdentifierTooLongError, UnsafeInputError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
+import { quote as quoteInput } from "./quote.ts"
 import { utf8Length } from "./utf8.ts"
 
 interface NameLimit {
@@ -49,7 +51,23 @@ export function quoteIdentifier(name: string, dialect: SQLDialect): string {
   return quote(name, dialect)
 }
 
+const SURROGATE = /[\uD800-\uDFFF]/
+
+function assertCharacters(name: string, dialect: SQLDialect): void {
+  if (name.includes("\0")) {
+    throw new UnsafeInputError(
+      `the identifier ${quoteInput(name)} holds a NUL character; no database accepts it in a name`,
+    )
+  }
+  if (dialect === "mysql" && SURROGATE.test(name)) {
+    throw new UnsafeInputError(
+      `the identifier ${quoteInput(name)} holds a character above U+FFFF; MySQL and MariaDB do not accept it in a name`,
+    )
+  }
+}
+
 function quote(name: string, dialect: SQLDialect): string {
+  assertCharacters(name, dialect)
   switch (dialect) {
     case "pg":
     case "sqlite":
@@ -74,11 +92,12 @@ export function quoteTableRef(
     if (dialect === "mysql" && !schema) {
       return `${quoteIdentifier(catalog, dialect)}.${quoteIdentifier(name, dialect)}`
     }
-    throw new UnsupportedDialectFeatureError(
+    throw unsupportedForm(
       dialect,
       dialect === "mysql"
         ? "a catalog together with a schema (MySQL has two name parts)"
         : "a table in another database (catalog)",
+      schema ? ["mssql"] : ["mysql", "mariadb", "mssql"],
     )
   }
   if (schema) {

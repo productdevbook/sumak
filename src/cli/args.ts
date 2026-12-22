@@ -1,3 +1,4 @@
+import { quote } from "../utils/quote.ts"
 import { closest } from "../utils/suggest.ts"
 import { CliError } from "./errors.ts"
 
@@ -83,6 +84,9 @@ const ALL_COMMANDS: FlagSpec = Object.assign(
   ...Object.values(COMMANDS),
 )
 
+/** A word of the command line in a message: as typed, or quoted when it is not a plain one. */
+const word = (text: string): string => (/^[\w./=@:-]{1,80}$/.test(text) ? text : quote(text))
+
 const usage = (message: string): CliError => new CliError("SUMAK_CLI_USAGE", message)
 
 const kindOf = (spec: FlagSpec, name: string): FlagKind | undefined =>
@@ -97,7 +101,7 @@ interface Token {
 function flagToken(arg: string): Token | undefined {
   if (!arg.startsWith("-")) return undefined
   if (arg === "-h") return { name: "help", inline: undefined }
-  if (!arg.startsWith("--")) throw usage(`unknown flag ${arg}`)
+  if (!arg.startsWith("--")) throw usage(`unknown flag ${word(arg)}`)
   const body = arg.slice(2)
   const eq = body.indexOf("=")
   return eq < 0
@@ -122,7 +126,7 @@ function lookup(
 function unknownFlag(token: Token, spec: FlagSpec): CliError {
   const best = closest(token.name, Object.keys(spec))
   const hint = best === undefined ? "" : ` (did you mean --${best}?)`
-  return usage(`unknown flag --${token.name}${hint}`)
+  return usage(`unknown flag ${word(`--${token.name}`)}${hint}`)
 }
 
 function foreignFlag(token: Token, spec: FlagSpec, command: string, sub?: string): CliError {
@@ -174,7 +178,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   const group = Object.hasOwn(GROUPS, command) ? GROUPS[command] : undefined
   if (group === undefined) {
     if (!Object.hasOwn(COMMANDS, command)) {
-      throw usage(`Unknown command: ${command}. Run \`sumak help\` for usage.`)
+      throw usage(`Unknown command: ${word(command)}. Run \`sumak help\` for usage.`)
     }
     const flags = readFlags(argv, { ...GLOBAL_FLAGS, ...COMMANDS[command] }, [at], command)
     return { command, positional: [], flags }
@@ -187,7 +191,9 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       return { command, positional: [], flags: { help: true } }
     }
     const given =
-      sub === undefined ? `${command} needs a subcommand` : `Unknown ${command} subcommand: ${sub}`
+      sub === undefined
+        ? `${command} needs a subcommand`
+        : `Unknown ${command} subcommand: ${word(sub)}`
     throw usage(`${given}. Expected ${Object.keys(group).join(", ")}.`)
   }
   const spec = { ...GLOBAL_FLAGS, ...group[sub] }
@@ -205,7 +211,7 @@ function readFlags(
   for (let i = 0; i < argv.length; i++) {
     if (words.includes(i)) continue
     const token = flagToken(argv[i]!)
-    if (token === undefined) throw usage(`unexpected argument ${argv[i]!}`)
+    if (token === undefined) throw usage(`unexpected argument ${word(argv[i]!)}`)
     const { name, inline } = token
     const found = lookup(spec, token)
     if (found === undefined) throw foreignFlag(token, spec, command, sub)
@@ -213,7 +219,7 @@ function readFlags(
 
     if (kind === "boolean") {
       if (inline !== undefined && inline !== "true" && inline !== "false") {
-        throw usage(`--${name} takes true or false, got "${inline}"`)
+        throw usage(`--${name} takes true or false, got ${quote(inline)}`)
       }
       flags[key] = !negated && inline !== "false"
       continue

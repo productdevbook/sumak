@@ -1,6 +1,8 @@
 import { createSelectNode } from "../ast/nodes.ts"
 import type { ExpressionNode, SelectNode } from "../ast/nodes.ts"
-import { InvalidQueryError, UnsupportedDialectFeatureError } from "../errors.ts"
+import { unsupportedForm } from "../dialect/features.ts"
+import type { Engine } from "../dialect/version.ts"
+import { InvalidQueryError } from "../errors.ts"
 import { outputOf, resolveOutputKey } from "./order-nulls.ts"
 import { rowCountParam } from "./row-count.ts"
 
@@ -32,10 +34,10 @@ export function assertTies(node: SelectNode): void {
  *
  * @internal
  */
-export function rankedSelect(node: SelectNode, dialect: string): SelectNode {
+export function rankedSelect(node: SelectNode, dialect: Engine): SelectNode {
   assertTies(node)
   const refuse = (what: string): never => {
-    throw new UnsupportedDialectFeatureError(dialect, `WITH TIES with ${what}`)
+    throw unsupportedForm(dialect, `WITH TIES with ${what}`, ["pg"])
   }
   if (node.offset) refuse("an OFFSET")
   if (node.distinct) refuse("DISTINCT")

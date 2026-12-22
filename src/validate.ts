@@ -12,6 +12,7 @@ import type {
   StandardSchemaV1,
 } from "./schema/standard-schema.ts"
 import type { InferInsertModel, InferSelectModel, InferUpdateModel } from "./schema/types.ts"
+import { quote } from "./utils/quote.ts"
 
 export type {
   StandardSchemaIssue,
@@ -58,7 +59,7 @@ function validator<T>(schema: AnySchema, table: string, model: Model): TableVali
   const tables = schema.normalized
   if (!Object.hasOwn(tables, table)) {
     throw new InvalidArgumentError(
-      `${model}Schema(): the schema has no table "${table}". Tables: ${Object.keys(tables).join(", ")}.`,
+      `${model}Schema(): the schema has no table ${quote(table)}. Tables: ${Object.keys(tables).join(", ")}.`,
     )
   }
   const { columns } = tables[table]!

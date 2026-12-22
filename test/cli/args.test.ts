@@ -73,6 +73,13 @@ describe("parseArgs", () => {
     refuses(["migrate", "push", "--constructor"], "unknown flag --constructor")
   })
 
+  it("quotes a word that is not a plain one and cuts it", () => {
+    refuses(["fro\nbnicate"], 'Unknown command: "fro\\nbnicate".')
+    refuses(["migrate", "a b"], 'Unknown migrate subcommand: "a b".')
+    refuses(["migrate", "push", `--${"z".repeat(100)}`], `unknown flag "--${"z".repeat(78)}…"`)
+    refuses(["introspect", "us\u001Bers"], 'unexpected argument "us\\u001bers"')
+  })
+
   it("rejects a flag of another command, and says which subcommands take it", () => {
     refuses(["migrate", "plan", "--print"], /^--print is not a flag of migrate plan$/)
     refuses(["introspect", "--json"], /^--json is not a flag of introspect$/)

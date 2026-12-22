@@ -18,6 +18,7 @@ import { assertForeignKeys, readFlag } from "./run-rebuild.ts"
 import {
   assertRunOptions,
   insideTransaction,
+  invalidIndexesAfter,
   isCustom,
   MigrationRequiresDriverError,
   MigrationStepError,
@@ -607,7 +608,9 @@ async function runStatement(
     try {
       await conn.executeCompiledNoRows({ sql, params: [] }, NO_LIMIT)
     } catch (cause) {
+      const invalidIndexes = how.transactional ? [] : await invalidIndexesAfter(conn, sql)
       throw new MigrationStepError({
+        invalidIndexes,
         index,
         total: file.statements.length,
         sql,

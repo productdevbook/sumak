@@ -19,6 +19,7 @@ import {
   STATEMENT,
   dropsForeignKey,
 } from "../../migrate/split-sql.ts"
+import { cutSql } from "../../utils/quote.ts"
 import type { Flags } from "../args.ts"
 import type { Context } from "../context.ts"
 import { CliError } from "../errors.ts"
@@ -144,12 +145,12 @@ export function fileText(group: StepGroup, marks: readonly string[] = []): strin
   const statements = group.steps.map(({ sql, params }, i) => {
     if (params.length > 0) {
       throw new InvalidMigrationPlanError(
-        `a migration file has no parameters, and this statement binds a value; write the value into the SQL text: ${sql}`,
+        `a migration file has no parameters, and this statement binds a value; write the value into the SQL text: ${cutSql(sql)}`,
       )
     }
     if (sql.split("\n").some((line) => line.startsWith("-- sumak:"))) {
       throw new InvalidMigrationPlanError(
-        `a statement cannot have a line that starts with "-- sumak:" in a migration file: ${sql}`,
+        `a statement cannot have a line that starts with "-- sumak:" in a migration file: ${cutSql(sql)}`,
       )
     }
     const text = sql.trimEnd().replace(/;$/, "")

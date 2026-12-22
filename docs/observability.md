@@ -27,7 +27,7 @@ const db = sumak({
 | `phase`, `kind`                               | `"start"`, `"end"` or `"error"`; `"query"`, `"execute"` or `"transaction"`                                                                                                                                                              |
 | `sql`, `params`, `sensitiveParams`            | the text sent, the **raw** values, the positions of the sensitive ones                                                                                                                                                                  |
 | `engine`                                      | `"pg"`, `"mysql"`, `"mariadb"`, `"sqlite"` or `"mssql"`                                                                                                                                                                                 |
-| `operation`, `table`, `tables`                | `SELECT`, `INSERT`, `BEGIN`, ...; the first table; each table once. Read from the query, so raw SQL has no `operation`                                                                                                                  |
+| `operation`, `table`, `tables`                | `SELECT`, `INSERT`, `BEGIN`, ... (`COPY` for a `db.copyInto()` that uses one); the first table; each table once. Read from the query, so raw SQL has no `operation`                                                                     |
 | `id`, `txId`, `depth`, `attempt`              | the call; the call of its BEGIN; 0 outside a transaction and one more per level; which run of the transaction, from 1 (see [Retry](./transactions.md#retry))                                                                            |
 | `txPhase`                                     | on a transaction event: `"begin"`, `"commit"` or `"rollback"`; `"after-commit"` or `"after-rollback"` on the `error` event of a [callback](./transactions.md#after-the-outcome) that threw, which has no start event and an empty `sql` |
 | `context`                                     | what [`db.withContext()`](./plugins.md#request-context) was given                                                                                                                                                                       |
@@ -75,7 +75,13 @@ await byId.many()
 await byId.many({ label: "GET /users:id" })
 ```
 
-A label is 1 to 128 characters of `A-Z a-z 0-9 space _ . : / -`, else `InvalidArgumentError`. Use fixed names from the code, never request data: with `sqlComments` each label is its own SQL text, with its own prepared statement. `.toSQL()` does not show the comment.
+A label is 1 to 128 characters of `A-Z a-z 0-9 space _ . : / -`, else `InvalidArgumentError`. `.toSQL()` does not show the comment.
+
+With `sqlComments` each label makes a new statement text, so use a fixed name from the code, never a value of the request:
+
+- **SQL Server** caches a plan for each text. The same query under ten labels takes ten plans.
+- **A prepared statement** has a name for each text, so each label takes a slot of the driver's cache.
+- **`pg_stat_statements`** ignores the comment: it puts all labels of a query into one row and shows the text it saw first. It cannot split the statistics by label; the events can.
 
 ## Logging and sensitive columns
 

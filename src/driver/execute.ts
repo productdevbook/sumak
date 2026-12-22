@@ -3,6 +3,7 @@ import type { Engine } from "../dialect/types.ts"
 import { InvalidArgumentError, SumakError } from "../errors.ts"
 import type { ResultContext } from "../plugin/types.ts"
 import type { CompiledQuery } from "../types.ts"
+import { echo, cutSql } from "../utils/quote.ts"
 import type { StatementCall } from "./batch.ts"
 import { assertStreams, assertTimeouts } from "./capabilities.ts"
 import { assertTimeout, now, startLimit } from "./limit.ts"
@@ -104,15 +105,15 @@ export abstract class UnexpectedRowCountError extends SumakError {
   }
 }
 
-function clip(sql: string): string {
-  return sql.length > 200 ? `${sql.slice(0, 200)}…` : sql
-}
-
 export class NotFoundError extends UnexpectedRowCountError {
   readonly code = "SUMAK_ROW_NOT_FOUND"
   declare readonly rowCount: 0
   constructor(sql: string) {
-    super(`.one() found 0 rows for: ${clip(sql)}. Use .first() if the row may be missing.`, 0, sql)
+    super(
+      `.one() found 0 rows for: ${cutSql(sql)}. Use .first() if the row may be missing.`,
+      0,
+      sql,
+    )
     this.name = "NotFoundError"
   }
 }
@@ -121,7 +122,7 @@ export class TooManyRowsError extends UnexpectedRowCountError {
   readonly code = "SUMAK_ROW_TOO_MANY"
   constructor(rowCount: number, sql: string) {
     super(
-      `.one() found ${rowCount} rows for: ${clip(sql)}. Add .where() or .limit(1), or use .first() to take the first row.`,
+      `.one() found ${rowCount} rows for: ${cutSql(sql)}. Add .where() or .limit(1), or use .first() to take the first row.`,
       rowCount,
       sql,
     )
@@ -474,9 +475,7 @@ export async function* runStream(
   assertStreams(driver)
   const { batchSize = 100 } = options ?? {}
   if (!Number.isSafeInteger(batchSize) || batchSize < 1) {
-    throw new InvalidArgumentError(
-      `batchSize must be a positive integer, got ${String(batchSize)}.`,
-    )
+    throw new InvalidArgumentError(`batchSize must be a positive integer, got ${echo(batchSize)}.`)
   }
   const statement = sent(driver, query, { ...options, batchSize }, context, transform.hints)
   const { sql, call, limit } = statement

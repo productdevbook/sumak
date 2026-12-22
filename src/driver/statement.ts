@@ -194,16 +194,19 @@ function factsOf(node: ASTNode | TclNode): StatementFacts {
 /**
  * What a compiled statement carries for the events of its runs. `visible` holds the positions of
  * the parameters tied to a column that is not sensitive; it is `undefined` when the schema has no
- * sensitive column.
+ * sensitive column. `operation` is what is sent when that is not the statement of the AST: a COPY of
+ * an INSERT.
  */
 export class StatementInfo {
   readonly #node: ASTNode | TclNode
   readonly #visible: ReadonlySet<number> | undefined
+  readonly #operation: QueryOperation | undefined
   #facts: StatementFacts | undefined
 
-  constructor(node: ASTNode | TclNode, visible?: ReadonlySet<number>) {
+  constructor(node: ASTNode | TclNode, visible?: ReadonlySet<number>, operation?: QueryOperation) {
     this.#node = node
     this.#visible = visible
+    this.#operation = operation
   }
 
   get label(): string | undefined {
@@ -212,7 +215,10 @@ export class StatementInfo {
   }
 
   get facts(): StatementFacts {
-    return (this.#facts ??= factsOf(this.#node))
+    if (this.#facts !== undefined) return this.#facts
+    const facts = factsOf(this.#node)
+    this.#facts = this.#operation === undefined ? facts : { ...facts, operation: this.#operation }
+    return this.#facts
   }
 
   /** The positions a printer must hide, or `undefined` when the schema marks no column. */
@@ -223,7 +229,9 @@ export class StatementInfo {
 
   /** The same statement with parameters that no longer match its AST. */
   withoutVisibleParams(): StatementInfo {
-    return this.#visible === undefined ? this : new StatementInfo(this.#node, new Set())
+    return this.#visible === undefined
+      ? this
+      : new StatementInfo(this.#node, new Set(), this.#operation)
   }
 }
 

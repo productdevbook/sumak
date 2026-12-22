@@ -1,4 +1,5 @@
 import { InvalidArgumentError } from "../errors.ts"
+import { quote } from "../utils/quote.ts"
 import {
   and as rawAnd,
   between as rawBetween,
@@ -128,7 +129,7 @@ export function unwrapPredicate(value: unknown, method: string): ExpressionNode 
   }
   const got =
     typeof value === "string"
-      ? `string "${value.slice(0, 40)}"${value.length > 40 ? "…" : ""}`
+      ? `string ${quote(value)}`
       : typeof value === "number" || typeof value === "boolean"
         ? `${typeof value} (${String(value)})`
         : value === null

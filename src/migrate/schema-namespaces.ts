@@ -6,7 +6,7 @@ import type {
   DropSchemaNode,
   DropSequenceNode,
 } from "../ast/ddl-nodes.ts"
-import { UnsupportedDialectFeatureError } from "../errors.ts"
+import { unsupportedForm } from "../dialect/features.ts"
 import { ownerOf, resolveSequence, sameSequence } from "../schema/sequence.ts"
 import type { SequenceDef } from "../schema/sequence.ts"
 import { splitTableKey } from "../schema/table-key.ts"
@@ -135,24 +135,21 @@ export function assertNamespacesSupported(
   if (dialect === undefined) return
   if (dialect !== "pg") {
     if (Object.keys(objects.roles ?? {}).length > 0 || (objects.grants?.length ?? 0) > 0) {
-      throw new UnsupportedDialectFeatureError(dialect, "roles and grants in a schema definition")
+      throw unsupportedForm(dialect, "roles and grants in a schema definition", ["pg"])
     }
   }
   if (dialect !== "pg") {
     if (Object.keys(objects.sequences).length > 0) {
-      throw new UnsupportedDialectFeatureError(dialect, "sequences in a schema definition")
+      throw unsupportedForm(dialect, "sequences in a schema definition", ["pg"])
     }
   }
   if (dialect !== "mysql" && dialect !== "sqlite") return
   if (objects.schemas.length > 0) {
-    throw new UnsupportedDialectFeatureError(dialect, "schemas (namespaces) in a schema definition")
+    throw unsupportedForm(dialect, "schemas (namespaces) in a schema definition", ["pg", "mssql"])
   }
   for (const key of objects.tables) {
     if (splitTableKey(key).schema !== undefined) {
-      throw new UnsupportedDialectFeatureError(
-        dialect,
-        `DDL for the schema-qualified table "${key}"`,
-      )
+      throw unsupportedForm(dialect, `DDL for the schema-qualified table "${key}"`, ["pg", "mssql"])
     }
   }
 }

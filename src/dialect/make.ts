@@ -1,6 +1,7 @@
 import { InvalidConfigError } from "../errors.ts"
 import type { Printer } from "../printer/types.ts"
 import type { SQLDialect } from "../types.ts"
+import { quote } from "../utils/quote.ts"
 import { capabilitiesFor } from "./capabilities.ts"
 import { supportsFeature } from "./features.ts"
 import type { Dialect } from "./types.ts"
@@ -18,7 +19,7 @@ export function rejectOptions(
   for (const key of Object.keys(options)) {
     if (!allowed.includes(key)) {
       throw new InvalidConfigError(
-        `${engine}Dialect() has no option "${key}"; its options are ${allowed.join(", ")}`,
+        `${engine}Dialect() has no option ${quote(key)}; its options are ${allowed.join(", ")}`,
         `dialect.${key}`,
       )
     }

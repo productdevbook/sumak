@@ -1,8 +1,8 @@
 import { createSelectNode } from "../ast/nodes.ts"
 import type { ExpressionNode, OrderByNode, SelectNode } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
+import { unsupportedForm } from "../dialect/features.ts"
 import type { Engine } from "../dialect/version.ts"
-import { UnsupportedDialectFeatureError } from "../errors.ts"
 import { qualifyColumns } from "../plugin/row-scope.ts"
 import { outputName } from "../query/map-names.ts"
 import { isRepeatable } from "./repeatable.ts"
@@ -25,7 +25,7 @@ export function distinctOnAsRowNumber(
   losesNull: (expr: ExpressionNode) => boolean = () => false,
 ): SelectNode {
   const refuse = (what: string): never => {
-    throw new UnsupportedDialectFeatureError(engine, `DISTINCT ON ${what}`)
+    throw unsupportedForm(engine, `DISTINCT ON ${what}`, node.lock ? [] : ["pg"])
   }
   if (node.lock) refuse("with a row lock (lock the rows by id in a second statement)")
   if (node.setOp) refuse("in a set operation (name the query with .as() and select from it)")

@@ -1,5 +1,6 @@
 import type { ExpressionNode } from "../ast/nodes.ts"
-import { UnsupportedDialectFeatureError } from "../errors.ts"
+import { unsupportedForm, enginesOf } from "../dialect/features.ts"
+import type { Engine } from "../dialect/version.ts"
 import type { SQLDialect } from "../types.ts"
 import { quoteStringLiteral } from "../utils/security.ts"
 
@@ -27,7 +28,7 @@ const STRICT_OWN = new Set(["INT", "INTEGER", "REAL", "TEXT", "BLOB", "ANY"])
 function strictOwn(own: string): string {
   const upper = own.trim().toUpperCase()
   if (!STRICT_OWN.has(upper)) {
-    throw new UnsupportedDialectFeatureError(
+    throw unsupportedForm(
       "sqlite",
       `column type "${own}" in a STRICT table (it allows INT, INTEGER, REAL, TEXT, BLOB and ANY)`,
     )
@@ -83,8 +84,13 @@ export function isStrictType(type: string): boolean {
 
 const SIZED = /^(varchar|char)\((\d+)\)$/
 
-function refuse(dialect: SQLDialect, type: string, hint: string): never {
-  throw new UnsupportedDialectFeatureError(dialect, `column type "${type}" (${hint})`)
+function refuse(
+  dialect: SQLDialect,
+  type: string,
+  hint: string,
+  runsOn: readonly Engine[] = ["pg"],
+): never {
+  throw unsupportedForm(dialect, `column type "${type}" (${hint})`, runsOn)
 }
 
 function sqliteType(type: string): MappedType {
@@ -132,6 +138,7 @@ function mysqlType(type: string): MappedType {
         "mysql",
         type,
         "MySQL needs a length: use varchar(n), or text for an unkeyed column",
+        ["pg", "sqlite", "mssql"],
       )
   }
   return PLAIN(type)
@@ -205,7 +212,7 @@ export function mapColumnType(
   if (dialectTypes !== undefined) {
     const own = dialectTypes[dialect]
     if (own === undefined)
-      throw new UnsupportedDialectFeatureError(dialect, `customType ${dataType}`)
+      throw unsupportedForm(dialect, `customType ${dataType}`, enginesOf(Object.keys(dialectTypes)))
     if (dialect === "sqlite" && shape?.strict) return PLAIN(strictOwn(own))
     return /^nvarchar\(max\)$/i.test(own) ? UNKEYABLE(own) : PLAIN(own)
   }

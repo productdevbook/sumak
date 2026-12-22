@@ -16,8 +16,9 @@ import type {
   TableFunctionNode,
   UpdateNode,
 } from "../ast/nodes.ts"
+import { unsupportedFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
-import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
+import { InvalidExpressionError } from "../errors.ts"
 import { encodeParam } from "../schema/codec.ts"
 import { arrayElementOf } from "../utils/array-element.ts"
 import { Bound } from "../utils/bind.ts"
@@ -343,10 +344,7 @@ export class PgPrinter extends BasePrinter {
     if (node.insertMode && node.insertMode !== "INSERT") {
       // `INSERT OR IGNORE / REPLACE / ...` is SQLite-only. Point callers
       // at PG's native upsert path so they don't silently ship invalid SQL.
-      throw new UnsupportedDialectFeatureError(
-        "pg",
-        `${node.insertMode} (SQLite-only — use .onConflict({ columns, do: ... }) on PG)`,
-      )
+      throw unsupportedFeature(this.info, "INSERT_OR_IGNORE", node.insertMode)
     }
     const source = node.source && exactSelect(node.source)
     this.#source = source

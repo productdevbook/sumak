@@ -8,6 +8,7 @@ import { jsonCodec, vectorOperandCodec } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
 import { Bound } from "../utils/bind.ts"
 import { nonNegativeInteger } from "../utils/integer.ts"
+import { echo } from "../utils/quote.ts"
 import { Expression, expressionNode, isExpressionValue, scalar } from "./expression.ts"
 import type { ExpressionLike, RowSource, SingleColumn } from "./expression.ts"
 import { UnnestExpression } from "./table-functions.ts"
@@ -767,9 +768,7 @@ export function dateDiff<A extends Arg<Time>, B extends Arg<Time>>(
 ): Expression<Maybe<A | B, number>> {
   const helper = DATE_DIFF.get(unit)
   if (helper === undefined) {
-    throw new InvalidArgumentError(
-      `dateDiff() counts "day", "month" or "year", got ${JSON.stringify(unit)}`,
-    )
+    throw new InvalidArgumentError(`dateDiff() counts "day", "month" or "year", got ${echo(unit)}`)
   }
   return wrap(nodes.helperCall(helper, "date_diff", [node(start), node(end)]))
 }

@@ -89,8 +89,43 @@ describe("validators plugin", () => {
         const ve = err as ValidationError
         expect(ve.table).toBe("users")
         expect(ve.column).toBe("email")
-        expect(ve.value).toBe("not-an-email")
+        expect("value" in ve).toBe(false)
+        expect(JSON.stringify(ve)).not.toContain("not-an-email")
         expect(ve.message).toBe("users.email: invalid email")
+      }
+    })
+
+    it("the error holds the value with errors: { params: true }", () => {
+      const schema = defineSchema({
+        tables: { users: { id: serial().primaryKey(), email: text().notNull() } },
+      })
+      const refused = (errors?: { params?: boolean }) => {
+        const db = sumak({
+          dialect: pgDialect(),
+          plugins: [validators({ users: { email: () => "invalid email" } })],
+          schema,
+          ...(errors === undefined ? {} : { errors }),
+        })
+        const caught: ValidationError[] = []
+        const statements = [
+          () => db.insertInto("users").values({ email: "ada" }).toSQL(),
+          () => db.update("users").set({ email: "ada" }).allRows().toSQL(),
+          () => db.insertInto("users").values({ email: "ada" }).toCompiled()({}),
+        ]
+        for (const run of statements) {
+          try {
+            run()
+          } catch (error) {
+            caught.push(error as ValidationError)
+          }
+        }
+        return caught
+      }
+      const withValues = refused({ params: true })
+      expect(withValues.map((e) => e.value)).toEqual(["ada", "ada", "ada"])
+      expect(withValues.every((e) => e instanceof ValidationError)).toBe(true)
+      for (const errors of [undefined, {}, { params: false }]) {
+        expect(refused(errors).map((e) => "value" in e)).toEqual([false, false, false])
       }
     })
 

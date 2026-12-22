@@ -1,5 +1,6 @@
 import type { ExpressionNode, JsonAccessNode } from "../ast/nodes.ts"
-import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
+import { unsupportedForm } from "../dialect/features.ts"
+import { InvalidExpressionError } from "../errors.ts"
 import { quoteStringLiteral } from "../utils/security.ts"
 import { pgJsonPathSegments } from "./base.ts"
 import { assertRepeatable } from "./repeatable.ts"
@@ -25,7 +26,7 @@ function stepsOf(node: JsonAccessNode): Step[] {
   }
   return pgJsonPathSegments(node.path).map((key) => {
     if (/^(?:-\d+|0\d+)$/.test(key)) {
-      throw new UnsupportedDialectFeatureError("mssql", `the JSON path step ${JSON.stringify(key)}`)
+      throw unsupportedForm("mssql", `the JSON path step ${JSON.stringify(key)}`, ["pg"])
     }
     return { key, digits: /^\d+$/.test(key) ? "either" : "name" }
   })
@@ -58,9 +59,10 @@ export function openJsonAccess(
   assertRepeatable(base, "The document of a JSON access")
   const last = steps.pop()!
   if (last.key.endsWith(" ")) {
-    throw new UnsupportedDialectFeatureError(
+    throw unsupportedForm(
       "mssql",
       "a JSON key that ends in a space (SQL Server ignores trailing spaces when it compares)",
+      ["pg", "mysql", "mariadb", "sqlite"],
     )
   }
 

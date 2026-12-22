@@ -4,7 +4,12 @@ import type { Driver } from "../../../src/driver/types.ts"
 import { pgDriver } from "../../../src/drivers/pg.ts"
 import { MigrationWouldFailError } from "../../../src/migrate/data-checks.ts"
 import { readLiveSchema } from "../../../src/migrate/live.ts"
-import { applyMigration, planMigration, runPlan } from "../../../src/migrate/runner.ts"
+import {
+  applyMigration,
+  MigrationStepError,
+  planMigration,
+  runPlan,
+} from "../../../src/migrate/runner.ts"
 import type { MigrationOptions } from "../../../src/migrate/runner.ts"
 import { integer, text } from "../../../src/schema/column.ts"
 import { defineSchema } from "../../../src/schema/define-schema.ts"
@@ -122,6 +127,27 @@ describe.skipIf(!enabled)("safe plans on a live PostgreSQL server", () => {
       ],
     })
     expect(await indexes()).toEqual([{ name: "users_email_idx", valid: true }])
+  })
+
+  it("a plan whose concurrent build fails names the invalid index", async () => {
+    const racing: Driver = {
+      ...driver,
+      execute: async (sql, params, options) => {
+        if (sql.startsWith("CREATE UNIQUE INDEX CONCURRENTLY")) {
+          await pool.query("INSERT INTO users VALUES (2000, 'u1')")
+        }
+        return driver.execute(sql, params, options)
+      },
+    }
+    const plan = planMigration(connect(), users(false, false), users(true), {
+      concurrentIndexes: true,
+    })
+    const error = await runPlan(connect(racing), plan, { lock: false }).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(MigrationStepError)
+    expect((error as MigrationStepError).invalidIndexes).toEqual(['"users_email_idx"'])
+    expect((error as MigrationStepError).message).toContain(
+      'DROP INDEX CONCURRENTLY "users_email_idx" before running again',
+    )
   })
 
   it("a second run that waits for the lock does not deadlock a concurrent build", async () => {

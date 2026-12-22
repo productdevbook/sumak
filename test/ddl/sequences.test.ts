@@ -132,6 +132,60 @@ describe("CREATE SEQUENCE — MSSQL divergence", () => {
   })
 })
 
+describe("CREATE / DROP SEQUENCE — MariaDB", () => {
+  const on = (version?: string) =>
+    sumak({
+      dialect: mysqlDialect({ flavor: "mariadb", ...(version === undefined ? {} : { version }) }),
+      schema: defineSchema({ tables: {} }),
+    })
+  const db = on()
+
+  it("prints every option MariaDB has", () => {
+    const node = ddl(db)
+      .createSequence("order_no", "shop")
+      .ifNotExists()
+      .increment(2)
+      .minValue(100)
+      .maxValue(10_000)
+      .start(1000)
+      .cache(50)
+      .cycle()
+      .build()
+    expect(compileDDL(db, node).sql).toBe(
+      "CREATE SEQUENCE IF NOT EXISTS `shop`.`order_no` INCREMENT BY 2 MINVALUE 100 MAXVALUE 10000 START WITH 1000 CACHE 50 CYCLE",
+    )
+  })
+
+  it("prints NO MINVALUE, NO MAXVALUE and NOCYCLE", () => {
+    const node = ddl(db).createSequence("s").noMinValue().noMaxValue().noCycle().build()
+    expect(compileDDL(db, node).sql).toBe("CREATE SEQUENCE `s` NO MINVALUE NO MAXVALUE NOCYCLE")
+  })
+
+  it("AS needs MariaDB 11.5", () => {
+    const typed = (target: typeof db) =>
+      compileDDL(target, ddl(target).createSequence("s").dataType("bigint").build()).sql
+    expect(typed(on("11.8"))).toBe("CREATE SEQUENCE `s` AS bigint")
+    expect(() => typed(on("11.4"))).toThrow(
+      "CREATE SEQUENCE … AS <type> before MariaDB 11.5 is not supported in mariadb. Run on pg or mssql.",
+    )
+  })
+
+  it("refuses OWNED BY and names PostgreSQL", () => {
+    expect(() => compileDDL(db, ddl(db).createSequence("s").ownedBy("t", "c").build())).toThrow(
+      /OWNED BY .* is not supported in mariadb\. Run on pg\.$/,
+    )
+  })
+
+  it("DROP SEQUENCE has IF EXISTS and no CASCADE", () => {
+    expect(compileDDL(db, ddl(db).dropSequence("s").ifExists().build()).sql).toBe(
+      "DROP SEQUENCE IF EXISTS `s`",
+    )
+    expect(() => compileDDL(db, ddl(db).dropSequence("s").cascade().build())).toThrow(
+      UnsupportedDialectFeatureError,
+    )
+  })
+})
+
 describe("CREATE SEQUENCE — MySQL / SQLite refusal", () => {
   it("MySQL refuses CREATE SEQUENCE", () => {
     const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: {} }) })

@@ -177,8 +177,7 @@ describe("SELECT SQL on every dialect", () => {
           'SELECT "name" FROM "users" LEFT JOIN "posts" ON ("posts"."userId" = "users"."id") RIGHT JOIN "tags" ON ("tags"."postId" = "posts"."id") FULL JOIN "posts" AS "p2" ON ("p2"."id" = "tags"."postId") CROSS JOIN "tags" AS "t2"',
         ],
         mysql: {
-          throws:
-            "FULL JOIN (union a LEFT JOIN with a RIGHT JOIN instead) is not supported in mysql",
+          throws: "FULL OUTER JOIN is not supported in mysql",
         },
         sqlite: [
           'SELECT "name" FROM "users" LEFT JOIN "posts" ON ("posts"."userId" = "users"."id") RIGHT JOIN "tags" ON ("tags"."postId" = "posts"."id") FULL JOIN "posts" AS "p2" ON ("p2"."id" = "tags"."postId") CROSS JOIN "tags" AS "t2"',
@@ -751,8 +750,7 @@ describe("SELECT SQL on every dialect", () => {
         mysql: { throws: "IS JSON SCALAR / ARRAY / OBJECT is not supported in mysql" },
         sqlite: { throws: "IS JSON SCALAR / ARRAY / OBJECT is not supported in sqlite" },
         mssql: {
-          throws:
-            "IS DISTINCT FROM (MSSQL pre-2022 has no equivalent — use CASE WHEN with IS NULL guards) is not supported in mssql",
+          throws: "IS DISTINCT FROM is not supported in mssql",
         },
       },
     )
