@@ -26,6 +26,7 @@ import type {
   QueryEvent,
   QueryEventBase,
   QueryEventKind,
+  QueryTarget,
   Row,
   RunOptions,
   StreamOptions,
@@ -71,6 +72,7 @@ export interface RunContext {
   /** Calls every listener; never throws. `undefined` when there is none. */
   readonly emit: ((event: QueryEvent) => void) | undefined
   readonly engine: Engine
+  readonly target?: QueryTarget | undefined
   readonly sqlComments: boolean
   /** The schema has a sensitive column, so a parameter nothing is known about is hidden. */
   readonly hidesParams: boolean
@@ -250,6 +252,7 @@ export function eventBase(
     params: query.params,
     sensitiveParams: sensitiveParams(query, context),
     engine: context.engine,
+    target: context.target,
     operation: facts?.operation,
     table: facts?.table,
     tables: facts?.tables ?? [],

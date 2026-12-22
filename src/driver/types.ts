@@ -513,8 +513,25 @@ export type QueryOperation =
   | "SAVEPOINT"
   | "RELEASE"
 
+/**
+ * The server a statement of `withReplicas()` goes to: the primary, or a replica by its place in
+ * the list.
+ *
+ * ```ts
+ * import type { QueryEvent, QueryTarget } from "sumak"
+ *
+ * const reads = new Map<QueryTarget, number>()
+ * const onQuery = ({ phase, target }: QueryEvent) => {
+ *   if (phase === "end" && target) reads.set(target, (reads.get(target) ?? 0) + 1)
+ * }
+ * ```
+ */
+export type QueryTarget = "primary" | `replica:${number}`
+
 export interface QueryEventBase {
   readonly kind: QueryEventKind
+  /** The server the statement goes to; `undefined` unless the instance came from `withReplicas()`. */
+  readonly target?: QueryTarget
   /** The text handed to the driver, the label comment included. */
   readonly sql: string
   /** The raw values. A listener that writes them somewhere must hide `sensitiveParams`. */

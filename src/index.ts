@@ -5,6 +5,8 @@
 // ─── Core ──────────────────────────────────────────────────────────────────
 export { sumak, Sumak } from "./sumak.ts"
 export type { ControlledTransaction, SumakConfig, Transaction } from "./sumak.ts"
+export { withReplicas } from "./replicas.ts"
+export type { ReadReplica, ReplicatedSumak } from "./replicas.ts"
 export type { Capabilities, Dialect, DialectVersion, Engine } from "./dialect/types.ts"
 export type { CompiledQuery, ParamType, SQLDialect } from "./types.ts"
 export { assertFeature, dialectsForFeature, FEATURES, supportsFeature } from "./dialect/features.ts"
@@ -266,6 +268,7 @@ export type {
   QueryEventKind,
   QueryOperation,
   QueryStartEvent,
+  QueryTarget,
   Row,
   RunOptions,
   StreamOptions,

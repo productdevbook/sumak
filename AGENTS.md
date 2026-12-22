@@ -40,7 +40,7 @@ The tree below is generated from `git ls-files src`: `bun run agents:tree` rewri
 ```
 src/
   ddl.ts errors.ts index.ts introspect.ts migrate.ts mssql.ts mysql.ts otel.ts pg.ts problem.ts
-  security.ts sql.ts sqlite.ts sumak.ts testing.ts types.ts validate.ts
+  replicas.ts security.ts sql.ts sqlite.ts sumak.ts testing.ts types.ts validate.ts
 src/ast/
   ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts hints.ts injected.ts mssql-action.ts
   nodes.ts output-name.ts parameterless.ts role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts

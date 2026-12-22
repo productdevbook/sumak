@@ -11,10 +11,16 @@ const ADAPTERS: Record<SQLDialect, readonly [factory: string, entry: string]> = 
 
 const nameOf = (driver: Driver): string => driver.name ?? "this driver"
 
-/** Throws when `driver` cannot serve `dialect`, or declares what its methods contradict. */
-export function assertDriver(driver: Driver, dialect: SQLDialect): void {
+/**
+ * Throws when `driver` cannot serve `dialect`, or declares what its methods contradict. `option`
+ * is where the driver was given.
+ */
+export function assertDriver(driver: Driver, dialect: SQLDialect, option = "driver"): void {
   const refuse = (message: string): never => {
-    throw new InvalidConfigError(message, "driver.capabilities")
+    throw new InvalidConfigError(
+      option === "driver" ? message : `${option}: ${message}`,
+      `${option}.capabilities`,
+    )
   }
   const { capabilities } = driver as Partial<Driver>
   if (capabilities === undefined) {

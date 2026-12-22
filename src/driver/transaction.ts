@@ -150,6 +150,7 @@ async function runWithTxEvents<T>(
     params: [],
     sensitiveParams: [],
     engine: context.engine,
+    target: context.target,
     tables: [],
     txId: tx.id,
     depth: context.depth + 1,

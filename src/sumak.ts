@@ -41,6 +41,7 @@ import type {
   ExecuteResult,
   OnQueryErrorHandler,
   OnQueryListener,
+  QueryTarget,
   Row,
   RunOptions,
   TransactionOptions,
@@ -239,7 +240,8 @@ function assertListenerOptions(config: {
   }
 }
 
-interface Core {
+/** What an instance is made of. */
+export interface Core {
   /** The dialect as it was given; `dialect` may bind integers in the driver's form. */
   readonly given: Dialect<SQLDialect>
   readonly dialect: Dialect<SQLDialect>
@@ -262,6 +264,8 @@ interface Core {
   readonly columnKeys: RunContext["columnKeys"]
   /** What `withContext()` was given. */
   readonly context?: unknown
+  /** The server its statements go to, once `withReplicas()` made them more than one. */
+  readonly target?: QueryTarget
   combinedOnQuery?: OnQueryListener
 }
 
@@ -841,6 +845,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     return {
       emit: this.onQuery(),
       engine: core.dialect.engine,
+      target: core.target,
       sqlComments: core.sqlComments,
       hidesParams: core.hidesParams,
       txId: scope?.tx?.id,
@@ -850,6 +855,21 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
       errors: core.errors,
       columnKeys: core.columnKeys,
       context: core.context,
+    }
+  }
+
+  /** @internal What `withReplicas()` builds its instances from. */
+  internals(): {
+    readonly core: Core
+    readonly driver: Driver | undefined
+    readonly ctx: QueryContext
+    readonly scoped: boolean
+  } {
+    return {
+      core: this.#core,
+      driver: this.#driver,
+      ctx: this.#ctx,
+      scoped: this.#scope !== undefined,
     }
   }
 
