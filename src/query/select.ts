@@ -2,6 +2,7 @@ import type { GraphTableNode } from "../ast/graph-nodes.ts"
 import { checkQueryOptions, checkTableHints, checkTableSample } from "../ast/hints.ts"
 import type { QueryOptions, TableHints } from "../ast/hints.ts"
 import type {
+  ASTNode,
   CTENode,
   ExplainNode,
   ExpressionNode,
@@ -396,6 +397,8 @@ export class SelectBuilder<
   readonly #ctx: QueryContext
   readonly #state: State
   #built: SelectNode | undefined
+  /** What `.first()` and `.one()` send; the plan of their rows is cached by this node. */
+  #limited: { 1?: ASTNode; 2?: ASTNode } | undefined
 
   /** @internal use `QueryRoot.selectFrom()` */
   constructor(ctx: QueryContext, state: State) {
@@ -1976,7 +1979,7 @@ export class SelectBuilder<
    */
   async one(options?: OneOptions): Promise<O> {
     const exec = this.#executor()
-    const ast = bounded(this.build(), 2)
+    const ast = this.#boundedBy(2)
     const row = await runOne(
       exec.driver(),
       this.#ctx.compile(ast),
@@ -1999,7 +2002,7 @@ export class SelectBuilder<
   async first(options?: RunOptions): Promise<O | null> {
     if (this.#state.reversed) return this.#checked((await this.#fetch(options)).at(0) ?? null)
     const exec = this.#executor()
-    const ast = bounded(this.build(), 1)
+    const ast = this.#boundedBy(1)
     const row = await runFirst(
       exec.driver(),
       this.#ctx.compile(ast),
@@ -2008,6 +2011,11 @@ export class SelectBuilder<
       exec.runContext?.(),
     )
     return this.#checked(row)
+  }
+
+  #boundedBy(n: 1 | 2): ASTNode {
+    const limited = (this.#limited ??= {})
+    return (limited[n] ??= bounded(this.build(), n))
   }
 
   async #checked(row: Row | null): Promise<O | null> {

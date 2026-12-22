@@ -99,6 +99,33 @@ describe.each(["pg", "mysql", "sqlite", "mssql"] as const)("bounded reads on %s"
   })
 })
 
+describe("a stored query", () => {
+  it("sends the same node for every .first() and every .one(), so its plan is built once", async () => {
+    const { driver, sent } = driverOf([{ id: 1 }])
+    const db = usersDb("pg", driver)
+    const planned: unknown[] = []
+    const plan = db.resultPlan.bind(db)
+    db.resultPlan = (node) => {
+      planned.push(node)
+      return plan(node)
+    }
+    const query = db.selectFrom("users").select("id")
+    await query.first()
+    await query.first()
+    await query.one()
+    await query.one()
+    const [first, again, one, oneAgain] = planned
+    expect(again).toBe(first)
+    expect(oneAgain).toBe(one)
+    expect(one).not.toBe(first)
+    expect(sent[1]).toBe(sent[0])
+
+    await query.where(({ users }) => users.id.eq(1)).first()
+    expect(planned[4]).not.toBe(first)
+    expect(sent[4]).toContain("WHERE")
+  })
+})
+
 describe("what is not bounded", () => {
   it("a set operation is sent as written", async () => {
     const { driver, sent } = driverOf([{ id: 1 }])
