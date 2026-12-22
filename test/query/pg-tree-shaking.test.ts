@@ -42,6 +42,20 @@ const FEATURES = [
     absent: ["range_overlaps"],
   },
   {
+    name: "PostGIS",
+    imports: "stDWithin",
+    use: "stDWithin",
+    present: ["ST_DWithin", "EwkbReader"],
+    absent: ["ST_AsGeoJSON"],
+  },
+  {
+    name: "a geography column",
+    imports: "geography",
+    use: "geography",
+    present: ["EwkbReader"],
+    absent: ["ST_DWithin"],
+  },
+  {
     name: "pg_trgm",
     imports: "trigramSimilar",
     use: "trigramSimilar",

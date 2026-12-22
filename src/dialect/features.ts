@@ -576,6 +576,12 @@ export const FEATURES = {
     since: { pg: "15" },
     hint: "Keep the two ends in columns of their own and compare them.",
   },
+  SPATIAL_FUNCTIONS: {
+    label: "PostGIS spatial functions",
+    dialects: ["pg"],
+    since: { pg: "15" },
+    hint: "Use the database's own spatial functions through `sql`.",
+  },
   TRIGRAM_SEARCH: {
     label: "pg_trgm trigram search",
     dialects: ["pg"],

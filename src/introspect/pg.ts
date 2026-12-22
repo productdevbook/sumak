@@ -1,6 +1,7 @@
 import type { Driver } from "../driver/types.ts"
 import { InvalidArgumentError } from "../errors.ts"
 import { HISTORY_TABLE } from "../migrate/history-table.ts"
+import { isSpatialShape } from "../schema/spatial.ts"
 import { quote } from "../utils/quote.ts"
 import { isDefaultName, ownType } from "./own-type.ts"
 import type { ReadType } from "./own-type.ts"
@@ -624,7 +625,9 @@ const PG_SIZED: Readonly<Record<string, string>> = {
   vector: "vector",
 }
 
-const EXTENSION_TYPES = new Set(["citext", "geometry"])
+const EXTENSION_TYPES = new Set(["citext", "geography", "geometry"])
+
+const SPATIAL = /^(geometry|geography)\(([A-Za-z]+)(?:,(\d+))?\)$/
 
 /** The factory that prints exactly the type `format_type` reports, or the type itself. */
 function mapPgType(udt: string, ownsSequence: boolean, formatted: string | null): ReadType {
@@ -634,10 +637,14 @@ function mapPgType(udt: string, ownsSequence: boolean, formatted: string | null)
     if (udt === "int8") return { dataType: "bigserial" }
   }
   const type = (formatted ?? udt).replace(
-    /^"?[A-Za-z_][A-Za-z0-9_]*"?\.(?=vector\b|citext$|geometry$)/,
+    /^"?[A-Za-z_][A-Za-z0-9_]*"?\.(?=vector\b|citext$|geometry\b|geography\b)/,
     "",
   )
   if (EXTENSION_TYPES.has(type)) return { dataType: type }
+  const spatial = SPATIAL.exec(type)
+  if (spatial !== null && isSpatialShape(spatial[2])) {
+    return { dataType: spatial[1]!, typeArgs: [spatial[2], Number(spatial[3] ?? 0)] }
+  }
   const factory = Object.hasOwn(PG_FACTORIES, type) ? PG_FACTORIES[type] : undefined
   if (factory !== undefined) return { dataType: factory }
   const sized = /^([a-z ]+)\((\d+(?:,\d+)?)\)$/.exec(type)

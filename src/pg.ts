@@ -31,10 +31,24 @@ export {
   trigramWordSimilarity,
 } from "./query/trigram.ts"
 export {
+  stArea,
+  stAsGeoJSON,
+  stBoundingBoxOverlaps,
+  stContains,
+  stCovers,
+  stDistance,
+  stDWithin,
+  stGeomFromGeoJSON,
+  stIntersects,
+  stKnnDistance,
+  stLength,
+} from "./query/spatial.ts"
+export {
   cidr,
   citext,
   datemultirange,
   daterange,
+  geography,
   geometry,
   inet,
   int4multirange,
@@ -51,6 +65,18 @@ export {
   tsvector,
   vector,
 } from "./schema/pg-types.ts"
+export { point } from "./schema/spatial.ts"
+export type {
+  GeoJson,
+  GeoJsonCollection,
+  Position,
+  PositionZ,
+  ShapeValue,
+  SpatialKind,
+  SpatialShape,
+  SpatialTag,
+  SpatialValue,
+} from "./schema/spatial.ts"
 export type {
   BoundedRange,
   EmptyRange,

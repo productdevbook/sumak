@@ -242,6 +242,11 @@ const PROBES: Record<string, Probe> = {
   ),
 }
 
+/** The image of this suite has no PostGIS: the named file runs these on one that has it. */
+const PROBED_ELSEWHERE: Partial<Record<FeatureName, string>> = {
+  SPATIAL_FUNCTIONS: "test/integration/dockerized/postgis.test.ts",
+}
+
 const sinceOf = (name: FeatureName): string | undefined =>
   (FEATURES[name].since as Partial<Record<string, string>>).pg
 
@@ -304,7 +309,8 @@ const attempt = async (probe: Probe): Promise<string | undefined> => {
 
 describe("every PostgreSQL feature has a statement", () => {
   it("covers each entry that names pg, and no other", () => {
-    expect(Object.keys(PROBES).toSorted()).toEqual([...pgFeatures].toSorted())
+    const covered = [...Object.keys(PROBES), ...Object.keys(PROBED_ELSEWHERE)]
+    expect(covered.toSorted()).toEqual([...pgFeatures].toSorted())
   })
 })
 
@@ -313,14 +319,17 @@ describe.skipIf(!enabled)("the feature matrix against a live PostgreSQL", () => 
     expect(serverMajor).toBeGreaterThanOrEqual(15)
   })
 
-  it.each(pgFeatures)("%s runs exactly when the matrix says the server has it", async (name) => {
-    const since = Number(sinceOf(name))
-    const claimed = supportsFeature(pgDialect({ version: serverMajor }), name)
-    expect(claimed, "the dialect reads the matrix").toBe(since <= serverMajor)
-    const failure = await attempt(PROBES[name]!)
-    if (claimed) expect(failure, `${name} on PostgreSQL ${serverMajor}`).toBeUndefined()
-    else expect(failure, `${name} is newer than PostgreSQL ${serverMajor}`).toBeDefined()
-  })
+  it.each(pgFeatures.filter((name) => !(name in PROBED_ELSEWHERE)))(
+    "%s runs exactly when the matrix says the server has it",
+    async (name) => {
+      const since = Number(sinceOf(name))
+      const claimed = supportsFeature(pgDialect({ version: serverMajor }), name)
+      expect(claimed, "the dialect reads the matrix").toBe(since <= serverMajor)
+      const failure = await attempt(PROBES[name]!)
+      if (claimed) expect(failure, `${name} on PostgreSQL ${serverMajor}`).toBeUndefined()
+      else expect(failure, `${name} is newer than PostgreSQL ${serverMajor}`).toBeDefined()
+    },
+  )
 
   it("the oldest version the matrix names for pg is one the server can be", () => {
     const newest = Math.max(...pgFeatures.map((name) => Number(sinceOf(name))))

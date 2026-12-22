@@ -290,6 +290,40 @@ jobs:
           test/integration/dockerized/pg-trigram.test.ts
           test/integration/dockerized/safe-plans-pg.test.ts
 
+  live-postgis:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:17-3.5
+        env:
+          POSTGRES_PASSWORD: sumak
+        ports:
+          - 5433:5432
+    env:
+      INTEGRATION_DB: "1"
+      WAIT_FOR: postgres
+      LIVE_PG_VERSION: "17"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: 📦 Install dependencies
+        run: bun install --frozen-lockfile
+      - name: ⏳ Wait for PostgreSQL
+        run: node .github/scripts/wait-for-databases.mjs
+      - name: 🔖 Server version
+        run: bunx vitest run test/integration/server-version.test.ts
+      - name: 🧪 PostGIS types and functions
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/postgis.test.ts
+
   live-mariadb:
     runs-on: ubuntu-latest
     strategy:

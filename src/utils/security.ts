@@ -113,12 +113,16 @@ const SAFE_DATA_TYPE_RE =
  */
 const SAFE_ENUM_TYPE_RE = /^enum\((?:'(?:''|\\\\|[^'\\])*'(?:,(?:'(?:''|\\\\|[^'\\])*'))*)?\)$/i
 
+/** A PostGIS type names its shape: `geometry(Point,4326)`. */
+const SAFE_SPATIAL_TYPE_RE = /^(?:geometry|geography)\([A-Za-z]{1,20}(?:,\d{1,6})?\)(?:\[\]){0,6}$/
+
 const SAFE_QUOTED_TYPE_RE = /^"[A-Za-z_][A-Za-z0-9_]*"(?:\."[A-Za-z_][A-Za-z0-9_]*")?(?:\[\]){0,6}$/
 
 export function validateDataType(dataType: string): void {
   if (SAFE_DATA_TYPE_RE.test(dataType)) return
   if (SAFE_QUOTED_TYPE_RE.test(dataType)) return
   if (SAFE_ENUM_TYPE_RE.test(dataType)) return
+  if (SAFE_SPATIAL_TYPE_RE.test(dataType)) return
   throw new UnsafeInputError(
     `Unsafe CAST data type: ${quote(dataType)}. Data types must be standard SQL type identifiers.`,
   )

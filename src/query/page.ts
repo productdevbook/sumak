@@ -219,7 +219,7 @@ const KINDS: Readonly<Record<string, KeyKind>> = {
   money: "exact",
 }
 
-const NO_ORDER = /^(?:json|jsonb|bytea|blob|vector|geometry|interval)$|\[\]$/
+const NO_ORDER = /^(?:json|jsonb|bytea|blob|vector|geometry|geography|interval)$|\[\]$/
 
 function kindOf(def: ColumnDef, native: string, dialect: SQLDialect): KeyKind | undefined {
   // MySQL sorts an ENUM by position and compares it by text.

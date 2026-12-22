@@ -12,6 +12,7 @@ import {
   cidr,
   citext,
   daterange,
+  geography,
   geometry,
   inet,
   int4multirange,
@@ -83,6 +84,9 @@ describe("DDL of the PostgreSQL types", () => {
     ["int4multirange", int4multirange()],
     ["tstzmultirange", tstzmultirange({ mode: "object" })],
     ["geometry", geometry()],
+    ["geography", geography()],
+    ["geometry(Polygon,3857)", geometry("Polygon", 3857)],
+    ["geography(Point,4326)", geography("Point")],
     ["vector(3)", vector(3)],
     ["integer[]", integer().array()],
   ])("%s is refused on every dialect but PostgreSQL", (type, column) => {

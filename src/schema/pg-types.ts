@@ -4,6 +4,8 @@ import { ColumnBuilder } from "./column.ts"
 import type { NullableColumn } from "./column.ts"
 import { multirangeColumn, rangeColumn } from "./range.ts"
 import type { MultirangeFactory, RangeFactory, RangeMode } from "./range.ts"
+import { spatialColumn } from "./spatial.ts"
+import type { ShapeValue, SpatialShape, SpatialValue } from "./spatial.ts"
 
 /** An IPv4 or IPv6 address with an optional netmask, read as the text PostgreSQL prints. */
 export function inet(): NullableColumn<string> {
@@ -199,9 +201,47 @@ export const tstzmultirange: MultirangeFactory<Date, Date | string> = (options?:
 export const datemultirange: MultirangeFactory<string, string | Date> = (options?: RangeMode) =>
   multirangeColumn("date", options)
 
-/** A PostGIS geometry as the hex text PostgreSQL prints; the database needs `CREATE EXTENSION postgis`. */
-export function geometry(): NullableColumn<string> {
-  return new ColumnBuilder("geometry")
+/**
+ * A PostGIS shape on a plane; the database needs `CREATE EXTENSION postgis`. With a shape and an
+ * SRID a value is a GeoJSON object, and distances are in the unit of the SRID. An SRID of 0 is the
+ * unknown one. Without arguments the column takes every shape and a value is the hexadecimal text
+ * PostgreSQL prints.
+ *
+ * @example
+ * ```ts
+ * import { geometry } from "sumak/pg"
+ *
+ * const outline = geometry("Polygon", 3857).notNull()
+ * ```
+ */
+export function geometry(): NullableColumn<string>
+export function geometry<S extends SpatialShape, R extends number>(
+  shape: S,
+  srid: R,
+): NullableColumn<SpatialValue<ShapeValue<S>, "geometry", R>>
+export function geometry(shape?: SpatialShape, srid?: number): NullableColumn<any, any, any> {
+  return spatialColumn("geometry", shape, srid)
+}
+
+/**
+ * A PostGIS shape on the globe; the database needs `CREATE EXTENSION postgis`. A value is a GeoJSON
+ * object with longitude first, and distances are in meters. The SRID is 4326 when it is left out.
+ * Without arguments a value is the hexadecimal text PostgreSQL prints.
+ *
+ * @example
+ * ```ts
+ * import { geography } from "sumak/pg"
+ *
+ * const location = geography("Point", 4326).notNull()
+ * ```
+ */
+export function geography(): NullableColumn<string>
+export function geography<S extends SpatialShape, R extends number = 4326>(
+  shape: S,
+  srid?: R,
+): NullableColumn<SpatialValue<ShapeValue<S>, "geography", R>>
+export function geography(shape?: SpatialShape, srid = 4326): NullableColumn<any, any, any> {
+  return spatialColumn("geography", shape, srid)
 }
 
 /** A pgvector column of `size` numbers, `number[]` in the application; the database needs `CREATE EXTENSION vector`. */
