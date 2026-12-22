@@ -79,7 +79,7 @@ describe("ANY_VALUE aggregate", () => {
       .selectFrom("orders")
       .select({ pick: anyValue(42) })
       .toSQL()
-    expect(q.sql).toContain("ANY_VALUE($1)")
+    expect(q.sql).toContain("ANY_VALUE($1::int4)")
     expect(q.params).toEqual([42])
   })
 })

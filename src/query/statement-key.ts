@@ -144,6 +144,7 @@ export type Covered = All<
       | "visible"
       | "castType"
       | "affinity"
+      | "repeat"
     >,
     Reads<ColumnRefNode, "type" | "table" | "column" | "alias" | "element">,
     Reads<LiteralNode, "type" | "value">,
@@ -157,7 +158,7 @@ export type Covered = All<
     Reads<AliasedExprNode, "type" | "expr" | "alias">,
     Reads<CaseNode, "type" | "operand" | "whens" | "else_">,
     Reads<CastNode, "type" | "expr" | "dataType" | "exact">,
-    Reads<RawNode, "type" | "sql" | "params" | "label" | "exprs">,
+    Reads<RawNode, "type" | "sql" | "params" | "label" | "exprs" | "repeat">,
     Reads<
       FunctionCallNode,
       | "type"
@@ -180,6 +181,8 @@ export type Covered = All<
   ]
 >
 
+const INT64 = 2n ** 63n
+
 /**
  * What the text of a statement and the decoding of its rows may depend on in a bound value;
  * `undefined` for a value they may depend on in more ways.
@@ -191,11 +194,12 @@ function kindOf(value: unknown): string | undefined {
     case "number":
       if (!Number.isFinite(value)) return undefined
       if (!Number.isInteger(value)) return "?f"
+      if (!Number.isSafeInteger(value)) return "?F"
       return value >= -2147483648 && value <= 2147483647 ? "?i" : "?I"
     case "boolean":
       return "?b"
     case "bigint":
-      return "?n"
+      return value >= -INT64 && value < INT64 ? "?n" : "?N"
     case "object":
       if (value === null) return "?0"
       if (value instanceof Date) return "?d"
@@ -392,7 +396,8 @@ class Writer {
       kind === undefined ||
       node.paramType !== undefined ||
       node.affinity !== undefined ||
-      node.visible !== undefined
+      node.visible !== undefined ||
+      node.repeat !== undefined
     ) {
       return this.#refuse()
     }
@@ -481,7 +486,10 @@ class Writer {
         return `k${named(node.dataType)}${this.#expression(node.expr)}`
       case "raw":
         // What a row of an INSERT holds for a column it leaves out; other SQL text is not written.
-        return node.sql === "DEFAULT" && node.params.length === 0 && node.exprs === undefined
+        return node.sql === "DEFAULT" &&
+          node.params.length === 0 &&
+          node.exprs === undefined &&
+          node.repeat === undefined
           ? "d"
           : this.#refuse()
       default:

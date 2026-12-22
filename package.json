@@ -144,6 +144,10 @@
       "types": "./dist/drivers/neon-http.d.mts",
       "default": "./dist/drivers/neon-http.mjs"
     },
+    "./drivers/aws-data-api": {
+      "types": "./dist/drivers/aws-data-api.d.mts",
+      "default": "./dist/drivers/aws-data-api.mjs"
+    },
     "./drivers/pglite": {
       "types": "./dist/drivers/pglite.d.mts",
       "default": "./dist/drivers/pglite.mjs"
@@ -178,6 +182,7 @@
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.6",
+    "@aws-sdk/client-rds-data": "^3.1190.0",
     "@babel/parser": "^7.29.20",
     "@casl/ability": "^7.1.4",
     "@electric-sql/pglite": "^0.6.3",
@@ -216,6 +221,7 @@
     "zod": "^4.6.7"
   },
   "peerDependencies": {
+    "@aws-sdk/client-rds-data": "^3.188.0",
     "@electric-sql/pglite": ">=0.3.0 <0.7",
     "@libsql/client": "^0.18.0",
     "@neondatabase/serverless": "^1.0.0",
@@ -228,6 +234,9 @@
     "postgres": "^4.1.1"
   },
   "peerDependenciesMeta": {
+    "@aws-sdk/client-rds-data": {
+      "optional": true
+    },
     "@electric-sql/pglite": {
       "optional": true
     },

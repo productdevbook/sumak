@@ -1,12 +1,14 @@
 import { EmptyQueryError, InvalidArgumentError } from "../errors.ts"
+import type { Plain } from "../schema/types.ts"
 import { quote } from "../utils/quote.ts"
-import { and, column } from "./expression.ts"
+import { and } from "./expression.ts"
 import type { Expression } from "./expression.ts"
 import type { ScopeSource } from "./known-columns.ts"
 import { assertColumnNames } from "./known-columns.ts"
+import { columnsOf, computedNames } from "./scope.ts"
 
 /** What `whereEq()` takes: columns of one table, each with a value of its type or `null`. */
-export type Equalities<R> = { readonly [K in keyof R]?: R[K] | null }
+export type Equalities<R> = { readonly [K in keyof R]?: Plain<R[K]> | null }
 
 /** The condition `whereEq()` adds: an equality per key, or `IS NULL` for `null`. */
 export function equalities(values: unknown, source: ScopeSource): Expression<boolean> {
@@ -22,7 +24,9 @@ export function equalities(values: unknown, source: ScopeSource): Expression<boo
   assertColumnNames(
     entries.map(([name]) => name),
     [source],
+    () => computedNames([source]),
   )
+  const own = columnsOf(source)
   return and(
     ...entries.map(([name, value]) => {
       if (value === undefined) {
@@ -30,8 +34,7 @@ export function equalities(values: unknown, source: ScopeSource): Expression<boo
           `whereEq: ${quote(name)} is undefined; omit the key or pass null`,
         )
       }
-      const own = column<unknown>(name, source.alias)
-      return value === null ? own.isNull() : own.eq(value as {})
+      return value === null ? own[name]!.isNull() : own[name]!.eq(value as {})
     }),
   )
 }

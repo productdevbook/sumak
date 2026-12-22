@@ -175,9 +175,9 @@ describe("what sumak init can write", () => {
     }
   })
 
-  it("is the thirteen pairs", () => {
+  it("is the fourteen pairs", () => {
     expect(Object.entries(INIT_DRIVERS).map(([d, drivers]) => [d, Object.keys(drivers)])).toEqual([
-      ["pg", ["pg", "postgres", "neon-http", "pglite", "bun-sql"]],
+      ["pg", ["pg", "postgres", "neon-http", "aws-data-api", "pglite", "bun-sql"]],
       ["mysql", ["mysql2", "bun-sql"]],
       ["sqlite", ["better-sqlite3", "node-sqlite", "bun-sqlite", "libsql", "d1"]],
       ["mssql", ["mssql"]],
@@ -189,6 +189,16 @@ describe("what sumak init can write", () => {
     ["pg", "pglite", "pglite", 'pgliteDriver(new PGlite("./pgdata"))'],
     ["sqlite", "node-sqlite", "node-sqlite", 'nodeSqliteDriver(new DatabaseSync("app.db"))'],
     ["pg", "neon-http", "neon-http", "neonHttpDriver(neon(process.env.DATABASE_URL!))"],
+    [
+      "pg",
+      "aws-data-api",
+      "aws-data-api",
+      `dataApiDriver(new RDSData({}), {
+        resourceArn: process.env.CLUSTER_ARN!,
+        secretArn: process.env.SECRET_ARN!,
+        database: process.env.DATABASE_NAME!,
+      })`,
+    ],
     ["pg", "bun-sql", "bun-sql", "bunSqlDriver(new SQL(process.env.DATABASE_URL!))"],
     ["mysql", "bun-sql", "bun-sql", "bunSqlDriver(new SQL(process.env.DATABASE_URL!))"],
     ["sqlite", "bun-sqlite", "bun-sqlite", 'bunSqliteDriver(new Database("app.db"))'],

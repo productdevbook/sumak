@@ -1,5 +1,6 @@
 import fc from "fast-check"
 
+import { shareGroupValues } from "../../src/ast/group-values.ts"
 import type {
   ASTNode,
   DeleteNode,
@@ -78,7 +79,10 @@ const value: fc.Arbitrary<unknown> = fc.oneof(
   { weight: 12, arbitrary: fc.integer({ min: -3, max: 3 }) },
   { weight: 9, arbitrary: fc.constantFrom("", "a", "1", "2024-01-01", "x' OR 1=1 --") },
   { weight: 3, arbitrary: fc.constantFrom(2147483647, 2147483648, 1.5, -0) },
-  { weight: 3, arbitrary: fc.constantFrom<unknown>(true, false, null, 1n, 10_000_000_000n) },
+  {
+    weight: 3,
+    arbitrary: fc.constantFrom<unknown>(true, false, null, 1n, 10_000_000_000n, 2n ** 70n),
+  },
   { weight: 3, arbitrary: fc.constantFrom<unknown>(new Date(0), new Uint8Array([1])) },
   {
     weight: 1,
@@ -196,7 +200,17 @@ const { expr, select } = fc.letrec<Tied>((tie) => {
       }),
       fc.record({
         type: fc.constant("function_call" as const),
-        name: fc.constantFrom("COALESCE", "NULLIF", "MAX", "SUM", "LOWER"),
+        name: fc.constantFrom(
+          "COALESCE",
+          "NULLIF",
+          "GREATEST",
+          "CONCAT",
+          "JSON_BUILD_OBJECT",
+          "COUNT",
+          "MAX",
+          "SUM",
+          "LOWER",
+        ),
         args: fc.array(some, { minLength: 1, maxLength: 3 }),
         distinct: rarely(fc.constant(true)),
       }),
@@ -235,7 +249,7 @@ const { expr, select } = fc.letrec<Tied>((tie) => {
         joins: fc.array(join, { maxLength: 1 }),
         where: fc.option(some, { nil: undefined, freq: 4 }),
         groupBy: fc.oneof(
-          { weight: 5, arbitrary: fc.constant([]) },
+          { weight: 5, arbitrary: fc.constant<ExpressionNode[]>([]) },
           { weight: 1, arbitrary: list },
         ),
         having: rarely(some),
@@ -247,6 +261,46 @@ const { expr, select } = fc.letrec<Tied>((tie) => {
       .map((parts): SelectNode => ({ ...createSelectNode(), ...parts })),
   }
 })
+
+/** A select marked as the builder marks one: `withOtherValues` marks it when the values are set. */
+const MARKED = "marked"
+
+/** Copies of one expression in every clause, each with a value of its own that may be the same. */
+const grouped: fc.Arbitrary<SelectNode> = fc
+  .record({
+    name: fc.constantFrom("CONCAT", "GREATEST"),
+    values: fc.tuple(param, param, param, param),
+    form: fc.constantFrom("group" as const, "distinct" as const, "value" as const),
+    having: fc.boolean(),
+    label: fc.option(fc.constant(MARKED), { nil: undefined }),
+  })
+  .map(({ name, values, form, having, label }) => {
+    const [output, key, copy, order] = values.map((v): ExpressionNode => ({
+      type: "function_call",
+      name,
+      args: [{ type: "column_ref", column: "name" }, v],
+    })) as [ExpressionNode, ExpressionNode, ExpressionNode, ExpressionNode]
+    const node: SelectNode = {
+      ...createSelectNode(),
+      from: tableRef("users"),
+      distinct: form === "distinct",
+      columns: [
+        { type: "aliased_expr", expr: output, alias: "a" },
+        {
+          type: "aliased_expr",
+          expr: { type: "function_call", name: "LOWER", args: [copy] },
+          alias: "b",
+        },
+      ],
+      groupBy: form === "group" ? [key] : form === "value" ? [values[1]] : [],
+      orderBy: [{ expr: order, direction: "ASC" }],
+    }
+    if (having && form === "group") {
+      node.having = { type: "binary_op", op: "<>", left: copy, right: values[0] }
+    }
+    if (label !== undefined) node.label = label
+    return node
+  })
 
 const table = fc.constantFrom(tableRef("users"), tableRef("posts"))
 const returning = fc.oneof(
@@ -296,6 +350,7 @@ const remove: fc.Arbitrary<DeleteNode> = fc
 
 export const statement: fc.Arbitrary<ASTNode> = fc.oneof(
   { weight: 5, arbitrary: select },
+  { weight: 1, arbitrary: grouped },
   { weight: 2, arbitrary: insert },
   { weight: 1, arbitrary: update },
   { weight: 1, arbitrary: remove },
@@ -333,5 +388,6 @@ class OtherValues extends ASTWalker {
 
 /** The statement as call number `n` of a program sends it: the same structure, other values. */
 export function withOtherValues(node: ASTNode, n: number): ASTNode {
-  return n === 0 ? node : new OtherValues(n).visitNode(node)
+  const given = n === 0 ? node : new OtherValues(n).visitNode(node)
+  return given.type === "select" && given.label === MARKED ? shareGroupValues(given) : given
 }

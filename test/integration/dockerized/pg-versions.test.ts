@@ -144,6 +144,14 @@ const PROBES: Record<string, Probe> = {
     `CREATE TABLE pgv_fk (id int REFERENCES ${items} (id) DEFERRABLE INITIALLY DEFERRED)`,
   ),
   DEFERRABLE_UNIQUE: one("CREATE TABLE pgv_uq (id int UNIQUE DEFERRABLE INITIALLY DEFERRED)"),
+  PARTITIONED_TABLES: {
+    statements: [
+      "CREATE TABLE pgv_part (id int) PARTITION BY RANGE (id)",
+      "CREATE TABLE pgv_part_a PARTITION OF pgv_part FOR VALUES FROM (1) TO (10)",
+      "ALTER TABLE pgv_part DETACH PARTITION pgv_part_a",
+      "ALTER TABLE pgv_part ATTACH PARTITION pgv_part_a FOR VALUES FROM (1) TO (20)",
+    ],
+  },
   CASCADE_DROP: one("DROP TABLE pgv_other CASCADE"),
   OBJECT_COMMENTS: one(`COMMENT ON TABLE ${items} IS 'x'`),
   SEQUENCES: one("CREATE SEQUENCE pgv_seq"),

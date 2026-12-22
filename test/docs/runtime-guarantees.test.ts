@@ -4,6 +4,7 @@ import { posix } from "node:path"
 import { describe, expect, it } from "vitest"
 
 import type { Driver } from "../../src/driver/types.ts"
+import { dataApiDriver } from "../../src/drivers/aws-data-api.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
 import { bunSqlDriver } from "../../src/drivers/bun-sql.ts"
 import { bunSqliteDriver } from "../../src/drivers/bun-sqlite.ts"
@@ -47,6 +48,7 @@ const made: [name: string, how: string, driver: Driver][] = [
   ["pgliteDriver", "a client", pgliteDriver(client as never)],
   ["postgresJsDriver", "a client", postgresJsDriver({} as never)],
   ["neonHttpDriver", "a client", neonHttpDriver({} as never)],
+  ["dataApiDriver", "a client", dataApiDriver({} as never, {} as never)],
   [
     "bunSqlDriver",
     "a client of PostgreSQL",

@@ -10,7 +10,7 @@ import { ColumnBuilder, serial } from "../schema/column.ts"
 import type { ColumnDef } from "../schema/column.ts"
 import { isSchema, managedKinds } from "../schema/define-schema.ts"
 import { syncTriggerNames } from "../schema/fts5-sync.ts"
-import { withSqliteOptions } from "../schema/table.ts"
+import { withTableOptions } from "../schema/table.ts"
 import type { ForeignKeyDef, IndexDef, NormalizedTable, TableConstraints } from "../schema/table.ts"
 import { columnConstraintName } from "../utils/constraint-name.ts"
 import { isMarkedLive, markLive } from "./constraints.ts"
@@ -448,7 +448,7 @@ function scratchTables(tables: Record<string, NormalizedTable>): Record<string, 
           }
         : {}),
     }
-    out[PREFIX + name] = withSqliteOptions(
+    out[PREFIX + name] = withTableOptions(
       {
         columns,
         ...(constraints ? { constraints } : {}),

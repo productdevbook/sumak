@@ -188,7 +188,9 @@ function oneStatementEach(node: DDLNode, dialect: string): DDLNode[] {
       dialect === "sqlite" ||
       dialect === "mssql" ||
       action.kind === "rename_column" ||
-      action.kind === "rename_table"
+      action.kind === "rename_table" ||
+      action.kind === "attach_partition" ||
+      action.kind === "detach_partition"
     if (alone) {
       groups.push([action])
       open = undefined

@@ -6,6 +6,7 @@ import { quote } from "../utils/quote.ts"
 import { isDefaultName, ownType } from "./own-type.ts"
 import type { ReadType } from "./own-type.ts"
 import { introspectPgObjects, notExtensionOwned } from "./pg-objects.ts"
+import { parsePartitionBound, partitionByOf, readPartitions } from "./pg-partitions.ts"
 import { readGrantRows, readRoleRows, TABLE_PRIVILEGES } from "./pg-roles.ts"
 import { sequenceRows } from "./pg-sequences.ts"
 import type {
@@ -27,6 +28,7 @@ import type {
  * - `information_schema.columns`, `pg_attribute`: name, type, nullable, default, generation
  *   expression, comment.
  * - `pg_constraint`: primary keys, unique constraints and foreign keys with their actions, checks.
+ * - `pg_partitioned_table`, `pg_inherits`: the partition key and the partitions right below a table.
  * - `pg_type` / `pg_enum`, `pg_class`, `pg_proc`, `pg_trigger`, `pg_policies`: enums,
  *   views, functions, triggers, row level security and policies, skipping
  *   objects that belong to an extension.
@@ -162,7 +164,7 @@ async function introspectNamespace(
     defaultNamespace === undefined || ns === defaultNamespace ? table : `${ns}.${table}`
 
   const tables = (await driver.query(
-    `SELECT c.relname AS table_name
+    `SELECT c.relname AS table_name, c.relkind = 'p' AS partitioned
        FROM pg_class c
        JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') AND NOT c.relispartition
@@ -170,7 +172,10 @@ async function introspectNamespace(
         AND ${notExtensionOwned("pg_class", "c.oid")}
       ORDER BY c.relname`,
     [schema],
-  )) as { table_name: string }[]
+  )) as { table_name: string; partitioned?: boolean }[]
+  const partitioned = tables.some((t) => t.partitioned === true)
+    ? await readPartitions(driver, schema)
+    : { keys: [], partitions: [] }
 
   const columns = (await driver.query(
     `SELECT
@@ -435,7 +440,31 @@ async function introspectNamespace(
     if (indexes && indexes.length > 0) {
       ;(entry as { indexes?: readonly IntrospectedIndex[] }).indexes = indexes
     }
-    return entry
+    const key = partitioned.keys.find((k) => k.table === name)
+    if (key === undefined) return entry
+    if (key.computed) {
+      warnings.push(
+        `table "${target(schema, name)}" is partitioned by ${key.definition}: a key with an expression cannot be declared, and the table is read as a plain one`,
+      )
+      return entry
+    }
+    const own = partitioned.partitions.filter((r) => r.table === name)
+    for (const r of own) {
+      if (!r.nested) continue
+      warnings.push(
+        `partition "${r.name}" of "${target(schema, name)}" is partitioned itself; its partitions are left out`,
+      )
+    }
+    return {
+      ...entry,
+      partitionBy: partitionByOf(key),
+      partitions: Object.fromEntries(
+        own.map((r) => [
+          r.namespace === schema ? r.name : `${r.namespace}.${r.name}`,
+          parsePartitionBound(r.bound),
+        ]),
+      ),
+    }
   })
 
   return {

@@ -42,8 +42,9 @@ src/
   ddl.ts errors.ts index.ts introspect.ts migrate.ts mssql.ts mysql.ts otel.ts pg.ts problem.ts
   replicas.ts security.ts sql.ts sqlite.ts sumak.ts testing.ts types.ts validate.ts
 src/ast/
-  ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts hints.ts injected.ts mssql-action.ts
-  nodes.ts output-name.ts parameterless.ts role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
+  ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts group-values.ts hints.ts injected.ts
+  mssql-action.ts nodes.ts output-name.ts parameterless.ts role-nodes.ts same-expression.ts
+  tcl-nodes.ts typed-expression.ts walker.ts
 src/builder/
   compiled.ts explain.ts graph-table.ts runners.ts
 src/builder/ddl/
@@ -67,20 +68,20 @@ src/driver/
   result-plan.ts result-sources.ts retry.ts row-validation.ts scope.ts settings.ts statement.ts
   transaction.ts types.ts wrap-error.ts
 src/drivers/
-  better-sqlite3.ts buffer.ts bun-sql.ts bun-sqlite.ts d1.ts init.ts lend.ts libsql.ts listen.ts
-  mssql-stream.ts mssql.ts mysql2-stream.ts mysql2.ts neon-http.ts node-sqlite.ts pg-copy.ts
-  pg-named.ts pg-read.ts pg-stream.ts pg-text.ts pg.ts pglite.ts postgres-js.ts ready.ts
-  sqlite-values.ts sqlite.ts
+  aws-data-api.ts better-sqlite3.ts buffer.ts bun-sql.ts bun-sqlite.ts d1.ts data-api-values.ts
+  init.ts lend.ts libsql.ts listen.ts mssql-stream.ts mssql.ts mysql2-stream.ts mysql2.ts
+  neon-http.ts node-sqlite.ts pg-copy.ts pg-named.ts pg-read.ts pg-stream.ts pg-text.ts pg.ts
+  pglite.ts postgres-js.ts ready.ts sqlite-values.ts sqlite.ts
 src/introspect/
   filter.ts fts5.ts generate.ts index.ts keys.ts mssql.ts mysql.ts own-type.ts parens.ts
-  pg-namespaces.ts pg-objects.ts pg-roles.ts pg-sequences.ts pg.ts sqlite-sql.ts sqlite.ts
-  triggers.ts types.ts
+  pg-namespaces.ts pg-objects.ts pg-partitions.ts pg-roles.ts pg-sequences.ts pg.ts sqlite-sql.ts
+  sqlite.ts triggers.ts types.ts
 src/migrate/
   constraints.ts data-checks.ts db.ts diff-fts5.ts diff.ts file-errors.ts file-rebuild.ts files.ts
   history-table.ts history.ts lift-keys.ts lint.ts live-differences.ts live-mssql.ts live-mysql.ts
   live-pg.ts live-shared.ts live-sql.ts live-sqlite.ts live-tables.ts live-triggers.ts live.ts
-  lock.ts lower.ts migrator.ts online.ts plan-changes.ts rebuild-sqlite.ts renames.ts run-rebuild.ts
-  runner.ts schema-namespaces.ts schema-objects.ts schema-policies.ts schema-roles.ts
+  lock.ts lower.ts migrator.ts online.ts partitions.ts plan-changes.ts rebuild-sqlite.ts renames.ts
+  run-rebuild.ts runner.ts schema-namespaces.ts schema-objects.ts schema-policies.ts schema-roles.ts
   schema-routines.ts snapshot-file.ts snapshot.ts split-sql.ts sqlite-text.ts
 src/normalize/
   expression.ts index.ts query.ts types.ts
@@ -95,11 +96,11 @@ src/plugin/
   subject-type.ts table-key.ts types.ts validate-targets.ts validators.ts with-schema.ts
 src/printer/
   aggregate-filter.ts base.ts cast-types.ts copy.ts ddl-fts5.ts ddl-functions.ts ddl-maintenance.ts
-  ddl-policies.ts ddl-roles.ts ddl-sequences.ts ddl-triggers.ts ddl-types.ts ddl.ts debug-literal.ts
-  distinct-on.ts dml-sources.ts excluded.ts function-tables.ts integers.ts json-from.ts
-  like-insensitive.ts lock-hints.ts merging.ts mssql.ts mysql.ts openjson.ts order-nulls.ts pg.ts
-  ranked-select.ts repeatable.ts row-count.ts row-values.ts search.ts set-operation.ts sqlite.ts
-  tcl.ts types.ts
+  ddl-partitions.ts ddl-policies.ts ddl-roles.ts ddl-sequences.ts ddl-triggers.ts ddl-types.ts
+  ddl.ts debug-literal.ts distinct-on.ts dml-sources.ts excluded.ts function-tables.ts integers.ts
+  json-from.ts like-insensitive.ts lock-hints.ts merging.ts mssql.ts mysql-group.ts mysql.ts
+  openjson.ts order-nulls.ts pg-value-types.ts pg.ts ranked-select.ts repeatable.ts row-count.ts
+  row-values.ts search.ts set-operation.ts sqlite.ts tcl.ts types.ts
 src/query/
   batch-item.ts catalog-refs.ts context.ts copy-into.ts count-query.ts cte.ts delete.ts
   derived-table.ts expression.ts freeze.ts function-results.ts functions-mssql.ts functions-mysql.ts
@@ -110,10 +111,11 @@ src/query/
   sources.ts spatial.ts sql.ts statement-cache.ts statement-key.ts table-functions.ts trigram.ts
   unnest.ts update.ts where-eq.ts with-relations.ts write-root.ts write.ts
 src/schema/
-  array-type.ts catalog.ts codec.ts column.ts define-schema.ts dialect-types.ts fts5-sync.ts fts5.ts
-  index.ts name-map.ts named-enum.ts object-keys.ts param-type.ts pg-types.ts range.ts relations.ts
-  role.ts row-check.ts schema-types.ts sequence.ts spatial.ts standard-schema.ts table-checks.ts
-  table-key.ts table.ts trigger-body.ts typed-ddl.ts types.ts
+  array-type.ts catalog.ts codec.ts column.ts computed-map.ts computed.ts define-schema.ts
+  dialect-types.ts fts5-sync.ts fts5.ts index.ts name-map.ts named-enum.ts object-keys.ts
+  param-type.ts partitions.ts pg-types.ts range.ts relations.ts role.ts row-check.ts schema-types.ts
+  sequence.ts spatial.ts standard-schema.ts table-checks.ts table-key.ts table.ts trigger-body.ts
+  typed-ddl.ts types.ts
 src/sql/
   cache.ts certain.ts compiler.ts describe.ts dialects.ts emit-types.ts engine.ts file.ts framing.ts
   js-module.ts load-schema.ts locate.ts mapper.ts node-globals.d.ts open-project.ts outline.ts
@@ -155,7 +157,7 @@ What the directories hold:
 - `src/plugin/`: plugin factories (`softDelete`, `audit`, `multiTenant`, `caslAuthz`, ...), `PluginManager`, hooks, `validate-targets.ts`, `row-scope.ts` (the shared filter for every table position), `all-rows.ts` (the WHERE check), `late-bound.ts` (per-call tenant id and ability for compiled queries), `table-key.ts` (a plugin names a table by its schema key, `"billing.invoices"` included).
 - `src/casl/`: `ucast-to-ast.ts` and `caslToSumakWhere`.
 - `src/driver/`: the Driver interface, `execute.ts`, `transaction.ts` (BEGIN, savepoint, pin), `scope.ts` (one transaction, savepoint or pinned connection; a FIFO lock for single-connection drivers), `capabilities.ts` (checks a driver at `sumak()` and refuses what it cannot do), `limit.ts` (the clock of `timeoutMs`), `native-error.ts` (kind, code and names of a client's error, per dialect), `wrap-error.ts` (`DbError`, timeouts and the caller's stack), `statement.ts` (what an event says about its statement), `redact.ts` (how parameters and errors print), `lease.ts` (one connection: its statements in flight, their cancels, and whether a pooled one is destroyed).
-- `src/drivers/`: the pg, mysql2, better-sqlite3, node-sqlite, bun-sql, bun-sqlite, d1, libsql, mssql, neon-http, pglite and postgres-js adapters (`sumak/drivers/*`), each typed structurally and importing no client; `sqlite.ts` is the part the synchronous SQLite ones share, `sqlite-values.ts` what every SQLite one does with parameters, integers and row counts.
+- `src/drivers/`: the pg, mysql2, better-sqlite3, node-sqlite, bun-sql, bun-sqlite, d1, libsql, mssql, neon-http, aws-data-api, pglite and postgres-js adapters (`sumak/drivers/*`), each typed structurally and importing no client; `sqlite.ts` is the part the synchronous SQLite ones share, `sqlite-values.ts` what every SQLite one does with parameters, integers and row counts, `data-api-values.ts` the parameter and result format of the RDS Data API (its driver declares `castParams`: `param-codecs.ts` then casts each parameter that meets a column to the type of that column).
 - `src/testing/`: the cases of `driverContract()`: `cases.ts` (each case, and what replaces it when the capabilities rule it out), `database.ts` (the `sumak_conf_*` tables), `counting.ts` (proves that a refused call sent nothing), `assert.ts`; and `test-db.ts` (`testDb()`: an instance with its schema created, `testTransaction()`: a transaction rolled back after a test). It imports no test runner and no client. What each does on an abort, a timeout, a failed ROLLBACK and a broken-off stream is in `docs/runtime-guarantees.md`.
 - `src/migrate/`: diff, runner, schema objects, routines, policies, live readers per dialect; `migrator.ts` (`createMigrator`: applies migration files), `files.ts` and `split-sql.ts` (file names, checksums, headers and statements), `history.ts` (the table `sumak_migrations`), `snapshot.ts` (`serializeSchema`), `lint.ts` (`lintPlan`), `online.ts` (`safe` and `CONCURRENTLY`), `data-checks.ts` (rows a step would fail on).
 - `src/introspect/`: catalog readers per dialect, `generateSchemaCode`.
@@ -201,7 +203,7 @@ The public API is the new core in `src/query`. Internals (AST factories, printer
 
 ### Sub-paths
 
-`sumak`, `sumak/pg`, `sumak/mysql`, `sumak/sqlite`, `sumak/mssql` (dialect, its functions and the column types only that database has: `vector`, `inet`, `tinyint`, `blob`, `nvarchar`, ...), `sumak/ddl`, `sumak/migrate`, `sumak/introspect`, `sumak/validate` (`insertSchema`, `updateSchema`, `selectSchema` as Standard Schemas), `sumak/otel`, `sumak/testing` (`driverContract()`, `testDb()`, `testTransaction()`, experimental), `sumak/sql` (what a `.sql` file typed by `tsc` is made of), `sumak/sql/register` (loads SQL files at run time in Node, Bun and Deno), `sumak/sql/plugin` (`viteSqlFiles`, `rolldownSqlFiles`, `esbuildSqlFiles`, `bunSqlFiles`), `sumak/cli`, `sumak/drivers/pg`, `sumak/drivers/mysql2`, `sumak/drivers/better-sqlite3`, `sumak/drivers/node-sqlite`, `sumak/drivers/bun-sql`, `sumak/drivers/bun-sqlite`, `sumak/drivers/d1`, `sumak/drivers/libsql`, `sumak/drivers/mssql`, `sumak/drivers/neon-http`, `sumak/drivers/pglite`, `sumak/drivers/postgres-js`.
+`sumak`, `sumak/pg`, `sumak/mysql`, `sumak/sqlite`, `sumak/mssql` (dialect, its functions and the column types only that database has: `vector`, `inet`, `tinyint`, `blob`, `nvarchar`, ...), `sumak/ddl`, `sumak/migrate`, `sumak/introspect`, `sumak/validate` (`insertSchema`, `updateSchema`, `selectSchema` as Standard Schemas), `sumak/otel`, `sumak/testing` (`driverContract()`, `testDb()`, `testTransaction()`, experimental), `sumak/sql` (what a `.sql` file typed by `tsc` is made of), `sumak/sql/register` (loads SQL files at run time in Node, Bun and Deno), `sumak/sql/plugin` (`viteSqlFiles`, `rolldownSqlFiles`, `esbuildSqlFiles`, `bunSqlFiles`), `sumak/cli`, `sumak/drivers/pg`, `sumak/drivers/mysql2`, `sumak/drivers/better-sqlite3`, `sumak/drivers/node-sqlite`, `sumak/drivers/bun-sql`, `sumak/drivers/bun-sqlite`, `sumak/drivers/d1`, `sumak/drivers/libsql`, `sumak/drivers/mssql`, `sumak/drivers/aws-data-api`, `sumak/drivers/neon-http`, `sumak/drivers/pglite`, `sumak/drivers/postgres-js`.
 
 `sumak/migrate` exports `diffSchemas`, `planMigration`, `applyMigration`, `runPlan`, `readLiveSchema`, `createMigrator`, `serializeSchema`, `splitMigrationSql`, `lintPlan` and the migration errors; `sumak/cli` exports `defineConfig`, `readMigrationFiles`, `runCli` and `CliError`.
 
@@ -326,6 +328,8 @@ Every statement run through an instance gives `onQuery` a start and an end or er
 - What a listener throws or rejects with goes to `onQueryError`, else once per listener to `console.error` (`src/driver/listeners.ts`).
 
 ### Schema as code
+
+`withComputed(schema, { users: ({ users }) => ({ ... }) })` declares computed fields: an expression that a select, a where and an order by name like a column, expanded when the query is built. `defineTable(name, columns, { partitionBy, partitions })` declares a partitioned PostgreSQL table (`src/schema/partitions.ts`); without `partitions` no migration touches them.
 
 `defineSchema(...).views().functions().triggers().rls().policies()` describe the database as typed code: a view's rows and a function's arguments are typed, a function is called as `db.fn.<key>(args)`. `schemas: ["billing"]` lists the PostgreSQL / SQL Server namespaces of `"billing.invoices"` table keys, `sequences` holds PostgreSQL sequences, `roles` and `grants` PostgreSQL roles and table privileges, and `defineTable(name, columns, { catalog })` is a table in another database that the migration never touches. `diffSchemas` / `planMigration` / `applyMigration` take a `Schema` or a plain tables record. Removing a view, function, trigger, policy, RLS entry or grant is not gated by `allowDestructive`; `DROP TABLE` / `DROP COLUMN` / `DROP TYPE` and dropping a namespace, sequence or role are. Enums, functions, RLS, policies, sequences, roles and grants are PostgreSQL only; a trigger runs a function on PostgreSQL and the statements of `.body({ mysql, mariadb, sqlite, mssql })` elsewhere (`src/printer/ddl-triggers.ts`), and live triggers are compared by their text (`src/introspect/triggers.ts`); an `fts5()` table of `sumak/sqlite` is created, compared and made anew by `src/migrate/diff-fts5.ts`, and one with `content` gets the triggers of `src/schema/fts5-sync.ts`, also when the schema declares no triggers; MySQL and SQLite throw for the DDL of a namespace or a sequence. A plan is ordered (a table is dropped after the foreign keys that depend on it) and every step is one statement; named constraints are compared by body, `renames` entries that match nothing throw `MigrationRenameError`, and a NOT NULL column added without a default needs `backfill`. A failed step throws `MigrationStepError`. `plan.modes[i]` says how a step commits: `shared` (one transaction with its neighbours), `own` (`ALTER TYPE … ADD VALUE`, first in the plan, and `VALIDATE CONSTRAINT`, near the end) or `none` (`CONCURRENTLY`, and every step on MySQL and MariaDB); `MigrationStepError.applied` lists what stays committed. A change SQLite cannot ALTER rebuilds the table once (`src/migrate/rebuild-sqlite.ts`, `__sumak_new_<table>`); `run-rebuild.ts` runs it with foreign keys off and rolls back on a broken reference, view, or lost index, trigger, COLLATE, DEFERRABLE or ON CONFLICT; in a migration file the header `-- sumak:rebuild` asks for the same rules (`file-rebuild.ts`), and a foreign key of the live table is lost only when a `-- sumak:drops foreign key …` header names it. NOT NULL and CHECK use ALTER with `sqliteDialect({ version: "3.53" })`. A type change of a column under a key takes the keys off and puts them back on MySQL, MariaDB and SQL Server (`lift-keys.ts`). `enumRebuild: true` (CLI config `migrate.enumRebuild`) rebuilds a PostgreSQL enum that loses or reorders values. `lock` is `"advisory"`, `false` or `{ acquire, release }`; the wait ends after `lockTimeoutMs` (30000) with `MigrationLockTimeoutError`, and `ddlLockTimeoutMs` limits the wait for a table lock (all lock SQL is in `src/migrate/lock.ts`). `safe: true` (`migrate.safe`) adds PostgreSQL foreign keys and checks `NOT VALID`, validates them in `own` steps and proves SET NOT NULL with a temporary check; `IndexDef.concurrently` or `concurrentIndexes: true` (`migrate.concurrentIndexes`) builds and drops indexes with `CONCURRENTLY` (`src/migrate/online.ts`; tables the plan creates and partitioned tables stay plain, an INVALID index is rebuilt). `lintPlan(plan, { dialect })` (`lint.ts`) lists the steps that block or lose data; `migrate plan`, `push` and `generate` print them on stderr; `plan` marks `[blocking]` and has `--json`, `plan` and `generate` have `--fail-on warning`. Before the first statement `runPlan` counts NULLs under a new NOT NULL and duplicates under a new unique key (`data-checks.ts`) and throws `MigrationWouldFailError`; `migrate plan` counts them too, and `migrate verify` for each file whose text `generate` still makes from its snapshots (`dataCheck` in `cli/commands/verify.ts`). `generate` writes a file for each group of steps that commits alone (`stepGroups`). MySQL is never wrapped in BEGIN; on SQLite `--no-transaction` needs `--no-lock`. `sumak migrate generate` compares the newest snapshot with the schema and opens no database; `migrate up` applies the files; `migrate push` and `plan` read the live database through `readLiveSchema()`. The CLI manages only the kinds the schema declares, needs `--allow-destructive` to drop live objects the schema lacks, takes a `defineSchema()` value or a `sumak()` instance as `schema()`, and builds its dialect with the defaults (the oldest version, no MariaDB flavor). The config keys `migrate` (`driver`, `shadow`, `lock`, `lockTimeoutMs`, `ddlLockTimeoutMs`, `enumRebuild`, `safe`, `concurrentIndexes`, `exclude`, `schemas`, `recreateViews`) and `introspect` (`include`, `exclude`, `schemas`, `types`) are read; `introspect` needs `--force` to overwrite a file. `migrate check` compares files, newest snapshot and schema offline (exit 2 on a difference), `--against live` the database with that snapshot; `migrate verify` runs the pending files in one transaction and rolls it back, `--shadow` applies all of them to `migrate.shadow`; `migrate baseline` records a first file without running it; `migrate squash` writes a `-- sumak:replaces <ids>` file, whose history rows `up` puts in place of the old ones (`stateOf` in `migrator.ts`). `check`, `verify` and `baseline` ignore `recreateViews`. `sumak generate` and `sumak migrate` without a subcommand are errors. Exit codes: 0 done, 1 an error, 2 a difference (`check`, `verify --shadow`).
 

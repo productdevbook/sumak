@@ -936,7 +936,7 @@ export declare function createMigrator(db: MigrationDb, options: MigratorOptions
  * transaction on PG:
  *   1. DROP CONSTRAINT / DROP INDEX on surviving tables, and the indexes of tables about to be
  *      dropped (this releases every foreign key that points at a dropped table or column).
- *   2. DROP columns on surviving tables.
+ *   2. DROP columns and partitions on surviving tables.
  *   3. DROP tables no longer present, a table that references another dropped table first.
  *   4. CREATE new tables (with their FKs; FK targets already exist by
  *      virtue of depth-first creation below).

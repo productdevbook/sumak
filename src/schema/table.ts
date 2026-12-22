@@ -217,8 +217,46 @@ export interface IndexDef {
 }
 
 /**
+ * One value of a partition bound. In `from` and `to`, `null` is the open end of that side;
+ * `{ value }` writes `MINVALUE` or `MAXVALUE` where the other one stands by default.
+ */
+export type PartitionValue =
+  | string
+  | number
+  | bigint
+  | boolean
+  | Date
+  | null
+  | { readonly value: "MINVALUE" | "MAXVALUE" }
+
+/** The strategy and the columns a table is partitioned by. */
+export type PartitionBy =
+  | { readonly range: readonly string[] }
+  | { readonly list: readonly string[] }
+  | { readonly hash: readonly string[] }
+
+/** `from` is in the partition, `to` is not. A side that is left out is open. */
+export interface RangePartition {
+  readonly from?: PartitionValue | readonly PartitionValue[]
+  readonly to?: PartitionValue | readonly PartitionValue[]
+}
+
+/** The values of the partition; `null` is the rows without one. */
+export interface ListPartition {
+  readonly in: readonly PartitionValue[]
+}
+
+export interface HashPartition {
+  readonly modulus: number
+  readonly remainder: number
+}
+
+/** Which rows a partition holds; `"default"` takes those no other one does, not with `hash`. */
+export type PartitionDef = RangePartition | ListPartition | HashPartition | "default"
+
+/**
  * Options accepted as the third argument of {@link defineTable}. Kept
- * open so follow-ups (triggers, partitioning, …) can land additively.
+ * open so follow-ups (triggers, …) can land additively.
  */
 export interface TableOptions {
   readonly constraints?: TableConstraints
@@ -248,6 +286,36 @@ export interface TableOptions {
   readonly strict?: boolean
   /** SQLite only: `WITHOUT ROWID`, which needs a primary key and no `serial()`. Other dialects ignore it. */
   readonly withoutRowid?: boolean
+  /**
+   * PostgreSQL: the key of a partitioned table. Queries see one table. The primary key and every
+   * unique key have to hold the whole partition key, and the key of a table that exists cannot
+   * change. The other dialects refuse it when the table is printed.
+   *
+   * ```ts
+   * import { defineTable, integer, timestamptz } from "sumak"
+   *
+   * const events = defineTable(
+   *   "events",
+   *   { id: integer().notNull(), createdAt: timestamptz().notNull() },
+   *   {
+   *     constraints: { primaryKey: ["id", "createdAt"] },
+   *     partitionBy: { range: ["createdAt"] },
+   *     partitions: {
+   *       events_2026: { from: "2026-01-01T00:00:00Z", to: "2027-01-01T00:00:00Z" },
+   *       events_rest: "default",
+   *     },
+   *   },
+   * )
+   * ```
+   */
+  readonly partitionBy?: PartitionBy
+  /**
+   * The partitions by name, as the database has it; `"archive.events_2025"` is one in another
+   * namespace. A migration creates one that is new, drops one that is gone with
+   * `allowDestructive`, and detaches and attaches one with other bounds. Left out, partitions are
+   * made elsewhere and no migration touches them; `{}` means the table has none.
+   */
+  readonly partitions?: Readonly<Record<string, PartitionDef>>
 }
 
 /**
@@ -311,6 +379,8 @@ export interface TableDefinition<
   readonly withoutRowid?: boolean
   /** Set by `fts5()`: a SQLite FTS5 table. */
   readonly fts5?: Fts5Options
+  readonly partitionBy?: PartitionBy
+  readonly partitions?: Readonly<Record<string, PartitionDef>>
 }
 
 /**
@@ -358,8 +428,7 @@ export function defineTable<
     options?.comment !== undefined ? { ...withIndexes, comment: options.comment } : withIndexes
   const withCatalog =
     options?.catalog !== undefined ? { ...withComment, catalog: options.catalog } : withComment
-  const withStrict = options?.strict ? { ...withCatalog, strict: true } : withCatalog
-  return Object.freeze(options?.withoutRowid ? { ...withStrict, withoutRowid: true } : withStrict)
+  return Object.freeze(withTableOptions(withCatalog, options ?? {}))
 }
 
 type KeyColumns<K> = K extends readonly (infer C)[]
@@ -386,12 +455,55 @@ type UsedColumns<O> =
   | (O extends { readonly indexes: readonly { readonly include: readonly (infer N)[] }[] }
       ? N
       : never)
+  | PartitionColumns<O>
+
+type PartitionColumns<O> = O extends { readonly partitionBy: infer P }
+  ? P extends { readonly range: readonly (infer C)[] }
+    ? C
+    : P extends { readonly list: readonly (infer C)[] }
+      ? C
+      : P extends { readonly hash: readonly (infer C)[] }
+        ? C
+        : never
+  : never
+
+/** The partition key columns a key is without. */
+type Lacks<O, K> = Exclude<PartitionColumns<O>, KeyColumns<K>>
+
+type LackingKeys<O> =
+  | (O extends { readonly constraints: { readonly primaryKey: infer P } } ? Lacks<O, P> : never)
+  | (O extends { readonly constraints: { readonly uniques: readonly (infer U)[] } }
+      ? U extends unknown
+        ? Lacks<O, U>
+        : never
+      : never)
+
+type PartitionShape<P> = P extends { readonly range: unknown }
+  ? RangePartition & { readonly in?: never; readonly modulus?: never }
+  : P extends { readonly list: unknown }
+    ? ListPartition
+    : HashPartition
+
+/** The partitions whose bounds are not of the strategy of the table. */
+type WrongPartitions<O> = O extends { readonly partitionBy: infer P; readonly partitions: infer D }
+  ? {
+      [K in keyof D]: D[K] extends
+        | PartitionShape<P>
+        | (P extends { readonly hash: unknown } ? never : "default")
+        ? never
+        : K
+    }[keyof D]
+  : never
 
 /** `unknown` when every column the options name exists; otherwise a type no value fits, whose keys say which column is missing. */
 export type CheckTableOptions<Columns extends string, O> = [
   Exclude<UsedColumns<O>, Columns>,
 ] extends [never]
-  ? unknown
+  ? [LackingKeys<O>] extends [never]
+    ? [WrongPartitions<O>] extends [never]
+      ? unknown
+      : Problem<`partition "${WrongPartitions<O> & string}" does not have the bounds of its strategy`>
+    : Problem<`a unique key lacks the partition key column "${LackingKeys<O> & string}"`>
   : Problem<`unknown column "${Exclude<UsedColumns<O>, Columns> & string}"`>
 
 /** The `table.column` targets of the foreign keys in a table's options. */
@@ -426,6 +538,9 @@ export interface NormalizedTable {
   readonly catalog?: string
   readonly strict?: boolean
   readonly withoutRowid?: boolean
+  /** Same surface as {@link TableOptions.partitionBy}. */
+  readonly partitionBy?: PartitionBy
+  readonly partitions?: Readonly<Record<string, PartitionDef>>
   readonly fts5?: Fts5Options
 }
 
@@ -479,16 +594,17 @@ export function isTableDefinition(entry: unknown): entry is TableDefinition {
 }
 
 /** @internal */
-export function withSqliteOptions(
-  table: NormalizedTable,
-  from: Pick<NormalizedTable, "strict" | "withoutRowid" | "fts5">,
-): NormalizedTable {
-  if (!from.strict && !from.withoutRowid && !from.fts5) return table
+export function withTableOptions<T extends object>(
+  table: T,
+  from: Pick<NormalizedTable, "strict" | "withoutRowid" | "fts5" | "partitionBy" | "partitions">,
+): T {
   return {
     ...table,
     ...(from.strict ? { strict: true } : {}),
     ...(from.withoutRowid ? { withoutRowid: true } : {}),
     ...(from.fts5 ? { fts5: from.fts5 } : {}),
+    ...(from.partitionBy === undefined ? {} : { partitionBy: from.partitionBy }),
+    ...(from.partitions === undefined ? {} : { partitions: from.partitions }),
   }
 }
 
@@ -508,7 +624,7 @@ export function normalizeTableEntry(
     if (entry.indexes) (out as { indexes?: readonly IndexDef[] }).indexes = entry.indexes
     if (entry.comment !== undefined) (out as { comment?: string }).comment = entry.comment
     if (entry.catalog !== undefined) (out as { catalog?: string }).catalog = entry.catalog
-    return withSqliteOptions(out, entry)
+    return withTableOptions(out, entry)
   }
   return { columns: entry }
 }

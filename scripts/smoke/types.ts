@@ -2,6 +2,7 @@ import { boolean, defineSchema, serial, sumak, text } from "sumak"
 import type { InferSelectModel } from "sumak"
 import * as cli from "sumak/cli"
 import * as ddl from "sumak/ddl"
+import * as awsDataApi from "sumak/drivers/aws-data-api"
 import * as betterSqlite3 from "sumak/drivers/better-sqlite3"
 import * as bunSql from "sumak/drivers/bun-sql"
 import * as bunSqlite from "sumak/drivers/bun-sqlite"
@@ -28,6 +29,7 @@ import * as validate from "sumak/validate"
 export const entries = [
   cli,
   ddl,
+  awsDataApi,
   betterSqlite3,
   d1,
   libsql,

@@ -206,6 +206,26 @@ export type TableConstraintNode =
   | ForeignKeyConstraintNode
   | ExcludeConstraintNode
 
+// ── Partitions ──
+
+export interface PartitionKeyNode {
+  strategy: "range" | "list" | "hash"
+  columns: string[]
+}
+
+export type PartitionBoundValue =
+  | string
+  | number
+  | boolean
+  | null
+  | { readonly value: "MINVALUE" | "MAXVALUE" }
+
+export type PartitionBoundNode =
+  | { type: "default" }
+  | { type: "range"; from: PartitionBoundValue[]; to: PartitionBoundValue[] }
+  | { type: "list"; values: PartitionBoundValue[] }
+  | { type: "hash"; modulus: number; remainder: number }
+
 // ── CREATE TABLE ──
 
 export interface CreateTableNode {
@@ -222,6 +242,10 @@ export interface CreateTableNode {
   withoutRowid?: boolean
   /** The table this one replaces in a SQLite rebuild; generated constraint names are taken from it. */
   rebuildOf?: string
+  /** PostgreSQL `PARTITION BY`. */
+  partitionBy?: PartitionKeyNode
+  /** PostgreSQL `PARTITION OF`: the table has the columns of `table` and none of its own here. */
+  partitionOf?: { table: TableRefNode; bound: PartitionBoundNode }
 }
 
 // ── ALTER TABLE ──
@@ -274,6 +298,10 @@ export type AlterTableAction =
   | { kind: "validate_constraint"; name: string }
   /** PostgreSQL `ALTER CONSTRAINT`, which changes when a foreign key is checked and reads no row. */
   | { kind: "alter_constraint"; name: string; deferrable: Deferrable }
+  /** PostgreSQL: checks the rows of `partition` against `bound` and makes it a partition. */
+  | { kind: "attach_partition"; partition: TableRefNode; bound: PartitionBoundNode }
+  /** PostgreSQL: `partition` stays as a table of its own. */
+  | { kind: "detach_partition"; partition: TableRefNode }
   /** Drops the primary key whatever its name is; SQL Server only. */
   | { kind: "drop_primary_key" }
   /**

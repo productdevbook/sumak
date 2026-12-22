@@ -2,8 +2,21 @@ import type { PGlite } from "@electric-sql/pglite"
 import { beforeAll, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { val } from "../../src/query/expression.ts"
+import type { Expression } from "../../src/query/expression.ts"
 import {
+  anyOf,
+  array,
+  arrayAgg,
+  coalesce,
+  concat,
+  count,
   dateDiff,
+  greatest,
+  jsonAgg,
+  jsonBuildObject,
+  sqlFn,
+  toJson,
   highlight,
   jsonConcat,
   jsonContainedBy,
@@ -18,7 +31,14 @@ import {
   textSearch,
   trunc,
 } from "../../src/query/functions.ts"
-import { doublePrecision, integer, jsonb, text, timestamp } from "../../src/schema/column.ts"
+import {
+  doublePrecision,
+  integer,
+  jsonb,
+  numeric,
+  text,
+  timestamp,
+} from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
@@ -54,6 +74,101 @@ beforeAll(async () => {
     ANALYZE many_docs;
   `)
 }, 60_000)
+
+it("concat() takes plain values of any type", async () => {
+  const rows = await connect()
+    .selectFrom("docs")
+    .select(({ docs }) => ({
+      text: concat("#", docs.id as Expression<any>, " ", docs.body, val<any>(5)),
+    }))
+    .where(({ docs }) => docs.id.eq(4))
+    .many()
+  expect(rows).toEqual([{ text: "#4 no animal5" }])
+})
+
+it("functions of any type take plain values", async () => {
+  const rows = await connect()
+    .selectFrom("docs")
+    .select({
+      built: jsonBuildObject({ a: "a", b: 1, c: 1.5, d: true, e: null, g: [1, 2] }),
+      json: toJson(1),
+      made: sqlFn("jsonb_build_array", 1, "a"),
+      top: greatest(9, 10),
+      list: array([1, 2]),
+    })
+    .limit(1)
+    .many()
+  expect(rows).toEqual([
+    {
+      built: { a: "a", b: 1, c: 1.5, d: true, e: null, g: [1, 2] },
+      json: 1,
+      made: [1, "a"],
+      top: 10,
+      list: [1, 2],
+    },
+  ])
+  const totals = await connect()
+    .selectFrom("docs")
+    .select({ n: count(1), all: jsonAgg(1), each: arrayAgg("x") })
+    .many()
+  expect(totals).toEqual([{ n: 4, all: [1, 1, 1, 1], each: ["x", "x", "x", "x"] }])
+})
+
+it("plain values beside a numeric column round nothing and leave its index usable", async () => {
+  await pg.exec(`
+    CREATE TABLE prices (id int PRIMARY KEY, price numeric(30, 20) NOT NULL);
+    INSERT INTO prices VALUES (1, 1.5), (2, 1.50000000000000000001);
+    CREATE INDEX prices_price ON prices (price);
+    SET enable_seqscan = off;
+  `)
+  try {
+    const db = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({
+        tables: { prices: { id: integer().primaryKey(), price: numeric(30, 20).notNull() } },
+      }),
+      driver: pgliteDriver(pg),
+    })
+    const query = db
+      .selectFrom("prices")
+      .select("id")
+      .where(({ prices }) => prices.price.gt(greatest(1, 1.5) as Expression<any>))
+    expect(await query.many()).toEqual([{ id: 2 }])
+    const { sql: text, params } = query.toSQL()
+    const plan = await pg.query<{ "QUERY PLAN": string }>(`EXPLAIN ${text}`, [...params])
+    expect(plan.rows.map((r) => r["QUERY PLAN"]).join("\n")).toContain("Index Cond")
+  } finally {
+    await pg.exec("RESET enable_seqscan")
+  }
+})
+
+it("a date alone under a cast to timestamp does not move with the session", async () => {
+  await pg.exec("SET TIME ZONE 'Asia/Tokyo'")
+  try {
+    const at = new Date("2024-01-01T00:00:00.000Z")
+    const rows = await connect()
+      .selectFrom("docs")
+      .select({
+        one: coalesce(at, null).cast("timestamp").cast("text"),
+        list: array([at]).cast("timestamp[]").cast("text"),
+      })
+      .limit(1)
+      .many()
+    expect(rows).toEqual([{ one: "2024-01-01 00:00:00", list: '{"2024-01-01 00:00:00"}' }])
+  } finally {
+    await pg.exec("RESET TIME ZONE")
+  }
+})
+
+it("an array of numbers is compared with an integer column", async () => {
+  const rows = await connect()
+    .selectFrom("docs")
+    .select("id")
+    .where(({ docs }) => docs.id.eq(anyOf(array([1, 3]))))
+    .orderBy("id")
+    .many()
+  expect(rows).toEqual([{ id: 1 }, { id: 3 }])
+})
 
 describe("jsonb functions on PostgreSQL", () => {
   const ids = async (predicate: "contains" | "containedBy", value: unknown) => {

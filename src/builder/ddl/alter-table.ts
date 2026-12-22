@@ -10,6 +10,8 @@ import type {
   UniqueConstraintNode,
 } from "../../ast/ddl-nodes.ts"
 import type { TableRefNode } from "../../ast/nodes.ts"
+import { partitionBoundNode } from "../../schema/partitions.ts"
+import type { PartitionDef } from "../../schema/table.ts"
 import { ColumnDefBuilder } from "./create-table.ts"
 
 /** @experimental */
@@ -177,6 +179,23 @@ export class AlterTableBuilder {
    */
   noForceRowLevelSecurity(): AlterTableBuilder {
     return this.withAction({ kind: "set_rls", mode: "no_force" })
+  }
+
+  /** Makes a table that exists a partition; PostgreSQL checks its rows. */
+  attachPartition(name: string, partition: PartitionDef, schema?: string): AlterTableBuilder {
+    return this.withAction({
+      kind: "attach_partition",
+      partition: { type: "table_ref", name, schema },
+      bound: partitionBoundNode(partition),
+    })
+  }
+
+  /** Takes a partition off; it stays as a table of its own. PostgreSQL only. */
+  detachPartition(name: string, schema?: string): AlterTableBuilder {
+    return this.withAction({
+      kind: "detach_partition",
+      partition: { type: "table_ref", name, schema },
+    })
   }
 
   build(): AlterTableNode {

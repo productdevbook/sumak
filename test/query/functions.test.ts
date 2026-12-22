@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest"
 
-import { column } from "../../src/query/expression.ts"
+import { column, val } from "../../src/query/expression.ts"
+import type { Expression } from "../../src/query/expression.ts"
 import * as f from "../../src/query/functions.ts"
+import { sql } from "../../src/query/sql.ts"
 import { expectSql, roots } from "./functions-fixture.ts"
 
 const tags = column<string[] | null>("tags")
@@ -786,12 +788,113 @@ describe("SQL functions per dialect", () => {
             .selectFrom("events")
             .select(({ events: e }) => ({ x: f.concat(e.name, " - ", e.label) })),
         {
-          pg: ['SELECT CONCAT("name", $1, "label") AS "x" FROM "events"', [" - "]],
+          pg: ['SELECT CONCAT("name", $1::text, "label") AS "x" FROM "events"', [" - "]],
           mysql: ["SELECT CONCAT(`name`, ?, `label`) AS `x` FROM `events`", [" - "]],
           sqlite: ['SELECT CONCAT("name", ?, "label") AS "x" FROM "events"', [" - "]],
           mssql: ["SELECT CONCAT([name], @p0, [label]) AS [x] FROM [events]", [" - "]],
         },
       )
+    })
+
+    it("concat tells PostgreSQL the type of each value, which it cannot find", () => {
+      expectSql(
+        (q) =>
+          q.selectFrom("events").select(() => ({ x: f.concat("a", val<any>(5), val<any>(true)) })),
+        {
+          pg: [
+            'SELECT CONCAT($1::text, $2::int4, $3::boolean) AS "x" FROM "events"',
+            ["a", 5, true],
+          ],
+          mysql: ["SELECT CONCAT(?, ?, ?) AS `x` FROM `events`", ["a", 5, true]],
+          sqlite: ['SELECT CONCAT(?, ?, ?) AS "x" FROM "events"', ["a", 5, 1]],
+          mssql: ["SELECT CONCAT(@p0, @p1, @p2) AS [x] FROM [events]", ["a", 5, true]],
+        },
+      )
+    })
+
+    it("the functions of any type tell PostgreSQL the type of each value", () => {
+      const sent = (x: Expression<unknown>) => roots.pg.selectFrom("events").select({ x }).toSQL()
+      const at = new Date("2026-01-02T03:04:05Z")
+      const table: [Expression<unknown>, string][] = [
+        [
+          f.jsonBuildObject({ a: "a", b: 1, c: 1.5, d: true, e: null, f: at, g: 7n, h: [1, 2] }),
+          "JSON_BUILD_OBJECT('a', $1::text, 'b', $2::int4, 'c', $3::float8, 'd', $4::boolean, 'e', $5::text, 'f', $6::timestamptz, 'g', $7::int8, 'h', $8::int4[])",
+        ],
+        [f.jsonBuildObject({ a: sql.json({ b: 1 }) }), "JSON_BUILD_OBJECT('a', $1::jsonb)"],
+        [f.toJson("a"), "TO_JSON($1::text)"],
+        [f.jsonAgg(1), "JSON_AGG($1::int4)"],
+        [f.arrayAgg("a"), "ARRAY_AGG($1::text)"],
+        [f.count(1), "COUNT($1::int4)"],
+        [f.sqlFn("jsonb_build_array", 1, "a"), "jsonb_build_array($1::int4, $2::text)"],
+        [f.sqlFn("format", "%s", 1), "format($1::text, $2::int4)"],
+      ]
+      for (const [x, text] of table) {
+        expect(sent(x).sql).toBe(`SELECT ${text} AS "x" FROM "events"`)
+      }
+    })
+
+    it("values alone take one type from each other on PostgreSQL, text aside", () => {
+      const sent = (x: Expression<unknown>) => roots.pg.selectFrom("events").select({ x }).toSQL()
+      const table: [Expression<unknown>, string][] = [
+        [f.greatest(9, 10), "GREATEST($1::int4, $2::int4)"],
+        [f.least(9, 1.5), "LEAST($1::float8, $2::float8)"],
+        [f.coalesce(null, true), "COALESCE($1::boolean, $2::boolean)"],
+        [f.nullif(1, 1), "NULLIF($1::int4, $2::int4)"],
+        [f.coalesce("a", "b"), "COALESCE($1, $2)"],
+        [f.array([1, 2]), "ARRAY[$1::int4, $2::int4]"],
+        [f.array(["a", "b"]), "ARRAY[$1, $2]"],
+      ]
+      for (const [x, text] of table) {
+        expect(sent(x).sql).toBe(`SELECT ${text} AS "x" FROM "events"`)
+      }
+    })
+
+    it("values alone beside a column get number types that lose no digit of it on PostgreSQL", () => {
+      const where = (condition: Expression<boolean>) =>
+        roots.pg
+          .selectFrom("events")
+          .select("id")
+          .where(() => condition)
+          .toSQL().sql
+      const score = column<number>("score")
+      const table: [Expression<boolean>, string][] = [
+        [score.gt(f.greatest(1, 1.5)), '"score" > GREATEST($1::numeric, $2::numeric)'],
+        [score.eq(f.greatest(1, 3e9)), '"score" = GREATEST($1::int8, $2::int8)'],
+        [score.eq(f.greatest(1, 1e300)), '"score" = GREATEST($1::numeric, $2::numeric)'],
+        [score.eq(f.greatest(1, 2)), '"score" = GREATEST($1::int4, $2::int4)'],
+        [score.eq(f.anyOf(f.array([1.5, 2]))), '"score" = ANY (ARRAY[$1::numeric, $2::numeric])'],
+        [
+          score.between(f.least(1, 1.5), f.greatest(2, 2.5)),
+          '"score" BETWEEN LEAST($1::numeric, $2::numeric) AND GREATEST($3::numeric, $4::numeric)',
+        ],
+        [score.gt(f.greatest(score, 1.5)), '"score" > GREATEST("score", $1)'],
+      ]
+      for (const [condition, text] of table) {
+        expect(where(condition)).toBe(`SELECT "id" FROM "events" WHERE (${text})`)
+      }
+    })
+
+    it("a bigint beside a fraction is not rounded on PostgreSQL", () => {
+      const x = f.greatest(2n ** 60n + 1n, 1.5)
+      expect(roots.pg.selectFrom("events").select({ x }).toSQL().sql).toBe(
+        'SELECT GREATEST($1::numeric, $2::numeric) AS "x" FROM "events"',
+      )
+    })
+
+    it("values alone under a cast are read by the cast on PostgreSQL", () => {
+      const sent = (x: Expression<unknown>) => roots.pg.selectFrom("events").select({ x }).toSQL()
+      const at = new Date("2026-01-02T03:04:05Z")
+      const table: [Expression<unknown>, string][] = [
+        [f.coalesce(1.5, null).cast("numeric"), "CAST(COALESCE($1, $2) AS numeric)"],
+        [f.coalesce(at, null).cast("timestamp"), "CAST(COALESCE($1, $2) AS timestamp)"],
+        [f.array([at]).cast("timestamp[]"), "CAST(ARRAY[$1] AS timestamp[])"],
+        [f.greatest(1.5, 2).cast("numeric"), "CAST(GREATEST($1::numeric, $2::numeric) AS numeric)"],
+        [f.greatest(at, at).cast("timestamp"), "CAST(GREATEST($1, $2) AS timestamp)"],
+        [f.round(f.coalesce(1.25, 2), 1), "ROUND(COALESCE($1, $2)::numeric, 1)::float8"],
+      ]
+      for (const [x, text] of table) {
+        expect(sent(x).sql).toBe(`SELECT ${text} AS "x" FROM "events"`)
+      }
     })
 
     it("substring", () => {
@@ -1286,7 +1389,7 @@ describe("SQL functions per dialect", () => {
           })),
         {
           pg: [
-            'SELECT JSON_BUILD_OBJECT(\'id\', "id", \'name\', "name", \'one\', $1) AS "x" FROM "events"',
+            'SELECT JSON_BUILD_OBJECT(\'id\', "id", \'name\', "name", \'one\', $1::int4) AS "x" FROM "events"',
             [1],
           ],
         },

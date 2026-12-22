@@ -20,7 +20,7 @@ import { ASTWalker, mapPreserve } from "../ast/walker.ts"
 import { isPlaceholder } from "../builder/compiled.ts"
 import { LateValue } from "../plugin/late-bound.ts"
 import { arrayElementType } from "../schema/array-type.ts"
-import { jsonCodec } from "../schema/codec.ts"
+import { exactTotalCodec, jsonCodec, totalCodec } from "../schema/codec.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { ColumnBuilder, ColumnDef } from "../schema/column.ts"
 import { paramTypeOf } from "../schema/param-type.ts"
@@ -30,7 +30,7 @@ import { NO_FRAME, OutputTags } from "./output-tags.ts"
 import type { Frame, OutputTag } from "./output-tags.ts"
 import { cteNames, findTable, resolveColumn, scopeOf, statementRefs } from "./scope-resolve.ts"
 import type { Scope as ScopeOf } from "./scope-resolve.ts"
-import { unnestTypes } from "./unnest.ts"
+import { castTypeOf, unnestTypes } from "./unnest.ts"
 
 type Columns = Readonly<Record<string, ColumnBuilder<any, any, any>>>
 
@@ -48,6 +48,10 @@ const MATCHES: ReadonlySet<string> = new Set([
   "IS DISTINCT FROM",
   "IS NOT DISTINCT FROM",
 ])
+
+const ARRAY_OPERATORS: ReadonlySet<string> = new Set(["@>", "<@", "&&"])
+const ARITHMETIC: ReadonlySet<string> = new Set(["+", "-", "*", "/", "%"])
+const NUMBER = /^(?:int[248]|float[48]|real|double precision|numeric|decimal)$/i
 
 /** Statements that have sources of their own. */
 type Statement = SelectNode | InsertNode | UpdateNode | DeleteNode | MergeNode
@@ -98,6 +102,8 @@ export type InList = "values" | "array"
 class Annotate extends ASTWalker {
   readonly #tables: CodecTables
   readonly #typed: boolean
+  /** The client types every parameter itself, so each gets a cast to the type of its column. */
+  readonly #casts: boolean
   readonly #marks: boolean
   readonly #arrays: boolean
   readonly #pg: boolean
@@ -122,10 +128,12 @@ class Annotate extends ASTWalker {
     marks: boolean,
     inList: InList,
     mariadb: boolean,
+    casts: boolean,
   ) {
     super()
     this.#tables = tables
     this.#typed = dialect === "mssql"
+    this.#casts = casts
     this.#marks = marks
     this.#pg = dialect === "pg"
     this.#dialect = dialect
@@ -219,12 +227,12 @@ class Annotate extends ASTWalker {
     return this.#within(this.#scopeOf(node), node, () => {
       const visited = super.visitUpdate(node)
       const stored = this.#storedSet(visited.set, node.table)
-      if (!this.#typed && !this.#marks) {
+      if (!this.#ties && !this.#marks) {
         return stored === visited.set ? visited : Object.freeze({ ...visited, set: stored })
       }
       let changed = false
       const set = stored.map((s) => {
-        const typed = this.#typed ? this.#annotated(s.value, { table, column: s.column }) : s.value
+        const typed = this.#typedFor(s.value, table, s.column)
         const value = this.#written(typed, visited.table, s.column)
         if (value === s.value) return s
         changed = true
@@ -262,10 +270,11 @@ class Annotate extends ASTWalker {
       } finally {
         this.#inserted = outer
       }
-      if (!this.#typed && !this.#marks) return this.#unnested(visited, scope)
+      const ties = this.#ties && node.unnest === undefined
+      if (!this.#ties && !this.#marks) return this.#unnested(visited, scope)
       let changed = false
       const conflict = visited.onConflict
-      if (this.#typed && conflict !== undefined && conflict.action !== "nothing") {
+      if (this.#ties && conflict !== undefined && conflict.action !== "nothing") {
         const set = conflict.action.set.map((s) => ({
           ...s,
           value: this.#annotated(s.value, { table, column: s.column }),
@@ -276,7 +285,7 @@ class Annotate extends ASTWalker {
         row.map((value, i) => {
           const column = visited.columns[i]
           if (column === undefined) return value
-          const typed = this.#typed ? this.#annotated(value, { table, column }) : value
+          const typed = ties ? this.#annotated(value, { table, column }) : value
           const next = this.#written(typed, visited.table, column)
           if (next !== value) changed = true
           return next
@@ -305,7 +314,7 @@ class Annotate extends ASTWalker {
     }
     return this.#within(scope, node, () => {
       const visited = super.visitMerge(node)
-      if (!this.#pg && !this.#marks && !this.#typed) return visited
+      if (!this.#pg && !this.#marks && !this.#ties) return visited
       const table = node.target.alias ?? node.target.name
       const whens = mapPreserve(visited.whens, (when) => {
         if (when.type === "not_matched") {
@@ -332,8 +341,13 @@ class Annotate extends ASTWalker {
     })
   }
 
+  /** Whether a written value needs to know its column. */
+  get #ties(): boolean {
+    return this.#typed || this.#casts
+  }
+
   #typedFor(value: ExpressionNode, table: string, column: string | undefined): ExpressionNode {
-    return this.#typed && column !== undefined ? this.#annotated(value, { table, column }) : value
+    return this.#ties && column !== undefined ? this.#annotated(value, { table, column }) : value
   }
 
   /**
@@ -442,6 +456,38 @@ class Annotate extends ASTWalker {
     value: ExpressionNode,
     against: Pick<ColumnRefNode, "column" | "table"> | ExpressionNode,
   ): ExpressionNode {
+    return this.#cast(this.#encoded(value, against), against)
+  }
+
+  /** `value` with a cast to the type of what it meets, for a client that types parameters itself. */
+  #cast(
+    value: ExpressionNode,
+    against: Pick<ColumnRefNode, "column" | "table"> | ExpressionNode,
+  ): ExpressionNode {
+    if (!this.#casts || value.type !== "param" || value.castType !== undefined) return value
+    const castType = this.#castFor(against)
+    return castType === undefined ? value : Object.freeze({ ...value, castType })
+  }
+
+  #castFor(against: Pick<ColumnRefNode, "column" | "table"> | ExpressionNode): string | undefined {
+    if ("type" in against) {
+      if (against.type === "collate") return this.#castFor(against.expr)
+      if (against.type !== "column_ref" || !this.#found(against)) {
+        const tag = isOfOneColumn(against) ? this.#outputTag(against) : undefined
+        if (tag?.codec === totalCodec || tag?.codec === exactTotalCodec) return "numeric"
+        const type = tag?.def && castTypeOf(tag.def)
+        // A sum is wider than its column, and is compared with any number.
+        return type !== undefined && NUMBER.test(type) ? "numeric" : type
+      }
+    }
+    const def = this.#found(against as Pick<ColumnRefNode, "column" | "table">)?.def
+    return def && castTypeOf(def)
+  }
+
+  #encoded(
+    value: ExpressionNode,
+    against: Pick<ColumnRefNode, "column" | "table"> | ExpressionNode,
+  ): ExpressionNode {
     if (value.type === "tuple" && "type" in against && against.type === "tuple") {
       const elements = value.elements.map((element, i) => {
         const other = against.elements[i]
@@ -457,7 +503,7 @@ class Annotate extends ASTWalker {
     if (empty && !this.#typed) return operand
     if (operand.codec !== undefined && !this.#typed) return operand
     if ("type" in against && against.type === "collate") {
-      return this.#annotated(operand, against.expr)
+      return this.#encoded(operand, against.expr)
     }
     if ("type" in against && (against.type !== "column_ref" || !this.#found(against))) {
       return this.#likeValuesOf(operand, against)
@@ -510,6 +556,7 @@ class Annotate extends ASTWalker {
     const name = call.name.toUpperCase()
     const [first] = call.args
     if (first === undefined || !LIKE_THE_FIRST.has(name)) return call
+    if (this.#casts) return this.#castCall(call, first, name)
     if (name !== "NULLIF" && this.#dialect !== "sqlite") return call
     const args = call.args.map((arg, i) => {
       if (i === 0 || arg.type !== "param" || arg.value === null) return arg
@@ -524,10 +571,29 @@ class Annotate extends ASTWalker {
     return args.every((arg, i) => arg === call.args[i]) ? call : Object.freeze({ ...call, args })
   }
 
+  #castCall(call: FunctionCallNode, first: ExpressionNode, name: string): FunctionCallNode {
+    const args = mapPreserve(call.args, (arg) => {
+      if (arg === first) return arg
+      const offset = arg === call.args[1] && (name === "LAG" || name === "LEAD")
+      if (offset) return arg
+      return name === "NULLIF" ? this.#annotated(arg, first) : this.#cast(arg, first)
+    })
+    return args === call.args ? call : Object.freeze({ ...call, args })
+  }
+
   /** The pattern of a LIKE and the operand of IS DISTINCT FROM: marked, not encoded. */
   #matched(node: BinaryOpNode): BinaryOpNode {
-    if (!this.#marks || !MATCHES.has(node.op) || node.left.type !== "column_ref") return node
-    const right = this.#markedBy(this.#found(node.left)?.def, node.right)
+    if (node.left.type !== "column_ref") return node
+    let { right } = node
+    if (MATCHES.has(node.op)) {
+      right = this.#markedBy(this.#found(node.left)?.def, right)
+      if (node.op.startsWith("IS")) right = this.#cast(right, node.left)
+    } else if (this.#casts && ARRAY_OPERATORS.has(node.op)) {
+      if (this.#castFor(node.left)?.endsWith("[]")) right = this.#cast(right, node.left)
+    } else if (this.#casts && ARITHMETIC.has(node.op)) {
+      const text = right.type === "param" && typeof right.value === "string"
+      if (text && NUMBER.test(this.#castFor(node.left) ?? "")) right = this.#cast(right, node.left)
+    }
     return right === node.right ? node : Object.freeze({ ...node, right })
   }
 
@@ -555,7 +621,8 @@ class Annotate extends ASTWalker {
           if (next !== v) changed = true
           return next
         })
-        const arrayType = this.#arrayType(visited.expr, values)
+        const given = this.#casts ? (visited.values as ExpressionNode[]) : values
+        const arrayType = this.#arrayType(visited.expr, given)
         if (arrayType !== undefined) return Object.freeze({ ...visited, values, arrayType })
         return changed ? Object.freeze({ ...visited, values }) : visited
       }
@@ -608,7 +675,8 @@ function affinityOf(value: unknown, codec: Codec | undefined): ParamNode["affini
  * column, and on SQL Server the type of it. A column of a derived table or a CTE counts, and so
  * does `min()`, `max()`, `sum()`, `coalesce()` or `nullif()` of one column. With `marks`, a
  * parameter tied to a column that is not sensitive is marked `visible`. With `inList: "array"` a
- * list of values gets the array type of its column on PostgreSQL. Prepares the `json_from` queries
+ * list of values gets the array type of its column on PostgreSQL. With `casts` a parameter is cast
+ * to the type of its column on PostgreSQL. Prepares the `json_from` queries
  * of the statement. `functions` says whether it met a table function.
  */
 export function annotateParams<N extends ASTNode>(
@@ -618,8 +686,9 @@ export function annotateParams<N extends ASTNode>(
   marks = false,
   inList: InList = "values",
   mariadb = false,
+  casts = false,
 ): { readonly node: N; readonly functions: boolean } {
-  const pass = new Annotate(tables, dialect, marks, inList, mariadb)
+  const pass = new Annotate(tables, dialect, marks, inList, mariadb, casts)
   const annotated = pass.visitNode(node) as N
   return {
     node: pass.json ? resolveJsonQueries(annotated, tables, dialect ?? "pg", mariadb) : annotated,

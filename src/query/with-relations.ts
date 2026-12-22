@@ -1,13 +1,13 @@
 import { InvalidQueryError } from "../errors.ts"
 import type { Relation, RelationsConfig } from "../schema/relations.ts"
-import type { SelectRow } from "../schema/types.ts"
+import type { Plain, SelectRow } from "../schema/types.ts"
 import { quote } from "../utils/quote.ts"
 import { column } from "./expression.ts"
 import type { ExpressionLike, OrderTerm, RowSource } from "./expression.ts"
 import { jsonArrayFrom, jsonObjectFrom } from "./json-from.ts"
 import type { KnownColumns } from "./known-columns.ts"
 import { tableProxies } from "./scope.ts"
-import type { Cols, Merge } from "./scope.ts"
+import type { Cols, Merge, Stored } from "./scope.ts"
 
 declare const RELATIONS: unique symbol
 
@@ -98,8 +98,8 @@ export type RelationProblem<D, T, O, W> = [keyof W & keyof O] extends [never]
   : `"${keyof W & keyof O & string}" is already selected`
 
 type SelectedRow<Row, W> = W extends { readonly select: infer C extends readonly unknown[] }
-  ? { [K in keyof Row as K extends C[number] ? K : never]: Row[K] }
-  : Row
+  ? { [K in keyof Row as K extends C[number] ? K : never]: Plain<Row[K]> }
+  : Stored<Row>
 
 type NestedRow<D, R, W> = Merge<
   SelectedRow<TargetRow<D, R>, W>,
