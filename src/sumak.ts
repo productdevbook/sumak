@@ -858,7 +858,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
       query.node,
       "db.prepared()",
       this.#core.dialect.createPrinter(),
-      (node, binding) => compileWith(this.#core, node, binding),
+      (node, binding) => compileNode(this.#core, node, binding),
       this,
       rowSchemaOf(query),
     )
@@ -866,7 +866,7 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
 
   /** Compile an AST node through hooks, opt-in rules, plugins, normalisation and the printer. */
   compile(node: ASTNode | TclNode): CompiledQuery {
-    return compileWith(this.#core, node)
+    return compileNode(this.#core, node)
   }
 
   driver(): Driver {
@@ -1277,14 +1277,8 @@ function compileUnseen(core: Core, draft: Draft, bound?: BoundParams): CompiledQ
     : compileWith(core, draft.raw, undefined, undefined, bound, draft.alias)
 }
 
-function compileWith(
-  core: Core,
-  node: ASTNode | TclNode,
-  binding?: Binding,
-  options?: PrintOptions,
-  bound?: BoundParams,
-  alias?: string,
-): CompiledQuery {
+/** Compiles a node that code outside sumak hands over, which a type cast can make any node. */
+function compileNode(core: Core, node: ASTNode | TclNode, binding?: Binding): CompiledQuery {
   if (DDL_NODE_TYPE.test(node.type)) {
     throw new InvalidArgumentError(
       `db.compile() takes query and transaction nodes; compile a "${node.type}" node with compileDDL(db, node) from "sumak/ddl".`,
@@ -1297,8 +1291,18 @@ function compileWith(
       new StatementInfo(tcl),
     )
   }
+  return compileWith(core, node as ASTNode, binding)
+}
 
-  const ast = lower(core, node as ASTNode, binding, alias, true)
+function compileWith(
+  core: Core,
+  node: ASTNode,
+  binding?: Binding,
+  options?: PrintOptions,
+  bound?: BoundParams,
+  alias?: string,
+): CompiledQuery {
+  const ast = lower(core, node, binding, alias, true)
   core.assertAllowed?.(ast)
   const printer = core.dialect.createPrinter()
   if (bound !== undefined) printer.bound = []
