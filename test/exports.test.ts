@@ -20,11 +20,15 @@ const ENTRIES = [
   "./introspect",
   "./otel",
   "./validate",
+  "./testing",
   "./cli",
   "./drivers/pg",
   "./drivers/mysql2",
+  "./drivers/node-sqlite",
+  "./drivers/bun-sqlite",
   "./drivers/better-sqlite3",
   "./drivers/mssql",
+  "./drivers/pglite",
 ]
 
 interface Export {

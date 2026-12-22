@@ -1,71 +1,26 @@
-import type { PGlite } from "@electric-sql/pglite"
-
 import type { Driver } from "../../src/driver/types.ts"
+import type { PgliteDatabase } from "../../src/drivers/pglite.ts"
+import { pgliteDriver } from "../../src/drivers/pglite.ts"
+
+export { pgliteDriver }
 
 /**
- * Minimal PGlite → sumak Driver shim. Used only in tests so we can
- * exercise `driver.query` / `driver.execute` end-to-end without pulling
- * `pg` or a real Postgres into the dev loop.
- *
- * PGlite returns rows with typed fields (strings, numbers, booleans,
- * dates, JSON…) already unpacked (a `timestamp`, a `date` and arrays of them as text, as the node-postgres adapter reads them), which matches what
- * {@link Driver.query} expects. Params use `$1`-style placeholders, so
- * the pg dialect's printer output plugs straight in.
+ * `pgliteDriver` without `transaction()`: sumak then sends BEGIN, COMMIT and ROLLBACK through
+ * `execute`, so a test that wraps the driver sees or changes every statement of a transaction.
  */
-const text = (value: string) => value
-const AS_TEXT = { 1114: text, 1082: text, 1115: text, 1182: text }
+export function pgliteStatements(pg: PgliteDatabase): Driver {
+  const { transaction: _, ...driver } = pgliteDriver(pg)
+  return driver
+}
 
-export function pgliteDriver(pg: PGlite): Driver {
+/** `pgliteDriver` with a stream of buffered rows, for tests of `.stream()` itself. */
+export function pgliteStreams(pg: PgliteDatabase): Driver {
+  const driver = pgliteDriver(pg)
   return {
-    connection: "single",
-    capabilities: {
-      dialect: "pg",
-      transactions: "interactive",
-      savepoints: true,
-      isolation: ["READ UNCOMMITTED", "READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"],
-      stream: "interleaved",
-      cancel: "local",
-      namedStatements: false,
-      settings: true,
-      copy: false,
-    },
-    async query(sql, params, options) {
-      if (options?.signal?.aborted) {
-        const err = new Error("The operation was aborted.")
-        err.name = "AbortError"
-        throw err
-      }
-      const r = await pg.query<Record<string, unknown>>(sql, [...params], { parsers: AS_TEXT })
-      return r.rows
-    },
-    async execute(sql, params, options) {
-      if (options?.signal?.aborted) {
-        const err = new Error("The operation was aborted.")
-        err.name = "AbortError"
-        throw err
-      }
-      const r = await pg.query(sql, [...params])
-      return { affected: r.affectedRows ?? 0 }
-    },
-    // pglite runs in-process and has no server-side cursor; the
-    // "stream" here is just query()-into-async-iter. Still useful for
-    // testing the builder-side streaming contract — real adapters
-    // (pg-query-stream etc.) plug in the same shape.
+    ...driver,
+    capabilities: { ...driver.capabilities, stream: "interleaved" },
     async *stream(sql, params, options) {
-      if (options?.signal?.aborted) {
-        const err = new Error("The operation was aborted.")
-        err.name = "AbortError"
-        throw err
-      }
-      const r = await pg.query<Record<string, unknown>>(sql, [...params], { parsers: AS_TEXT })
-      for (const row of r.rows) {
-        if (options?.signal?.aborted) {
-          const err = new Error("The operation was aborted.")
-          err.name = "AbortError"
-          throw err
-        }
-        yield row
-      }
+      yield* await driver.query(sql, params, options)
     },
   }
 }

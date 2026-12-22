@@ -5,7 +5,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
-import { pgliteDriver } from "./pglite-driver.ts"
+import { pgliteStreams } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
 // Builder-level `.stream()` against the pglite test driver. pglite
@@ -42,7 +42,7 @@ describe("SelectBuilder.stream() — pglite", () => {
   it("yields every row in insertion order", async () => {
     const db = sumak({
       dialect: pgDialect(),
-      driver: pgliteDriver(pg),
+      driver: pgliteStreams(pg),
       schema: defineSchema({ tables: schema }),
     })
     const seen: string[] = []
@@ -55,7 +55,7 @@ describe("SelectBuilder.stream() — pglite", () => {
   it("break stops the iterator — fewer rows observed than total", async () => {
     const db = sumak({
       dialect: pgDialect(),
-      driver: pgliteDriver(pg),
+      driver: pgliteStreams(pg),
       schema: defineSchema({ tables: schema }),
     })
     let seen = 0
@@ -70,7 +70,7 @@ describe("SelectBuilder.stream() — pglite", () => {
   it("aborted signal — stream throws AbortError", async () => {
     const db = sumak({
       dialect: pgDialect(),
-      driver: pgliteDriver(pg),
+      driver: pgliteStreams(pg),
       schema: defineSchema({ tables: schema }),
     })
     const ctrl = new AbortController()

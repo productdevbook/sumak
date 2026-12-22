@@ -16,5 +16,5 @@
     "stripInternal": true
   },
   "include": ["src", "test", "bench"],
-  "exclude": ["dist", "node_modules", "test/types/clients"]
+  "exclude": ["dist", "node_modules", "test/types/clients", "test/**/bun-*.test.ts"]
 }

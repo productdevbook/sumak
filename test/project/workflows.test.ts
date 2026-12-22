@@ -157,7 +157,7 @@ describe("CI", () => {
       .map((service) => service.image.split(":").pop()!)
     expect(images.length).toBeGreaterThan(3)
     for (const tag of images)
-      expect(tag).toMatch(/^(?:pg)?(?:\d+|\$\{\{ matrix\.\w+ \}\})(?:-latest)?$/)
+      expect(tag).toMatch(/^(?:pg)?(?:\d+(?:\.\d+)?|\$\{\{ matrix\.\w+ \}\})(?:-latest)?$/)
   })
 
   it("asserts the server's version before any other suite", () => {

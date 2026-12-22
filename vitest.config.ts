@@ -16,12 +16,15 @@ const usesPglite = /pglite|@electric-sql/i
 const touchesGlobalState =
   /\bvi\b|\bprocess\b|globalThis|setUnsafeWarnHandler|Symbol\.for|from "node:|\brequire\(/
 
+const runsUnderBun = /from "bun:test"/
+
 const pglite: string[] = []
 const pgliteIsolated: string[] = []
 const isolated: string[] = []
 const unit: string[] = []
 for (const file of testFiles) {
   const source = readFileSync(file, "utf8")
+  if (runsUnderBun.test(source)) continue
   if (usesPglite.test(source))
     (touchesGlobalState.test(source) ? pgliteIsolated : pglite).push(file)
   else if (file.startsWith("bench/") || touchesGlobalState.test(source)) isolated.push(file)

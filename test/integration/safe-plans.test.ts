@@ -14,7 +14,7 @@ import { defineSchema } from "../../src/schema/define-schema.ts"
 import { namedEnum } from "../../src/schema/named-enum.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import { sumak } from "../../src/sumak.ts"
-import { pgliteDriver } from "./pglite-driver.ts"
+import { pgliteStatements } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -29,7 +29,7 @@ beforeEach(async () => {
 })
 
 const recording = (): Driver => {
-  const inner = pgliteDriver(pg)
+  const inner = pgliteStatements(pg)
   return {
     ...inner,
     execute(text, params, options) {

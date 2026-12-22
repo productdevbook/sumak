@@ -9,7 +9,7 @@ import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { mockCapabilities } from "../helpers/driver.ts"
-import { pgliteDriver } from "./pglite-driver.ts"
+import { pgliteDriver, pgliteStatements } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
 let pg: PGlite
@@ -100,7 +100,7 @@ describe("applyMigration — advisory lock", () => {
     "PG: ddlLockTimeoutMs holds during the steps only, transaction: %s",
     async (transaction) => {
       await pg.exec("SET lock_timeout = '7s'")
-      const inner = pgliteDriver(pg)
+      const inner = pgliteStatements(pg)
       const seen: unknown[] = []
       const current = async () =>
         (await inner.query("SELECT current_setting('lock_timeout') AS value", []))[0]!.value
@@ -143,7 +143,7 @@ describe("applyMigration — advisory lock", () => {
   })
 
   it("PG: a lock of your own is held on the connection that migrates", async () => {
-    const inner = pgliteDriver(pg)
+    const inner = pgliteStatements(pg)
     const held = async (conn: Driver) =>
       (await conn.query("SELECT objid FROM pg_locks WHERE locktype = 'advisory'", [])).map(
         (r) => r.objid,
@@ -180,8 +180,8 @@ describe("applyMigration — advisory lock", () => {
     const { sqliteDialect } = await import("../../src/dialect/sqlite.ts")
     const events: QueryEvent[] = []
     const driver: Driver = {
-      ...pgliteDriver(pg),
-      capabilities: mockCapabilities("sqlite", { stream: "interleaved" }),
+      ...pgliteStatements(pg),
+      capabilities: mockCapabilities("sqlite"),
     }
     const db = sumak({
       dialect: sqliteDialect(),

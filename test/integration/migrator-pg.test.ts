@@ -13,7 +13,7 @@ import type { MigratorOptions } from "../../src/migrate/migrator.ts"
 import { MigrationRequiresDriverError, MigrationStepError } from "../../src/migrate/runner.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
-import { pgliteDriver } from "./pglite-driver.ts"
+import { pgliteDriver, pgliteStatements } from "./pglite-driver.ts"
 import { sharedPglite } from "./shared-pglite.ts"
 
 let pg: PGlite
@@ -39,7 +39,7 @@ const recorded = (inner: Driver): Driver => ({
 const instance = () =>
   sumak({
     dialect: pgDialect(),
-    driver: recorded(pgliteDriver(pg)),
+    driver: recorded(pgliteStatements(pg)),
     schema: defineSchema({ tables: {} }),
   })
 
@@ -150,7 +150,7 @@ describe("up()", () => {
   it("applies each file once when two runs meet", async () => {
     const one = sumak({
       dialect: pgDialect(),
-      driver: recorded(pgliteDriver(pg)),
+      driver: recorded(pgliteStatements(pg)),
       schema: defineSchema({ tables: {} }),
     })
     const [first, second] = [

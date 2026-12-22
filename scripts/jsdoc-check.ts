@@ -82,6 +82,7 @@ const shims = `declare module "pg" {
       ): Promise<{ rows: Record<string, unknown>[]; rowCount: number | null }>
       release(err?: Error | boolean): void
     }>
+    end(): Promise<void>
   }
 }
 declare module "pg-copy-streams" {
@@ -113,6 +114,27 @@ declare module "better-sqlite3" {
     prepare(sql: string): any
     exec(sql: string): this
     close(): this
+  }
+}
+declare module "bun:sqlite" {
+  export class Database {
+    constructor(filename?: string)
+    prepare(sql: string): any
+    exec(sql: string): unknown
+    close(): void
+  }
+}
+declare module "@electric-sql/pglite" {
+  export class PGlite {
+    constructor(dataDir?: string)
+    query(
+      sql: string,
+      params?: any[],
+      options?: object,
+    ): Promise<{ rows: any[]; affectedRows?: number }>
+    exec(sql: string): Promise<unknown>
+    transaction<T>(fn: (tx: Pick<PGlite, "query">) => Promise<T>): Promise<T>
+    close(): Promise<void>
   }
 }
 declare module "@opentelemetry/api" {
