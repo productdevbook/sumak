@@ -849,6 +849,7 @@ jobs:
             --accept 200..=299,403,429
             README.md
             MIGRATION.md
+            STABILITY.md
             'examples/**/*.md'
 
   zizmor:

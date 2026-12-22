@@ -9,5 +9,5 @@
   "bracketSpacing": true,
   "sortImports": {},
   "sortPackageJson": true,
-  "ignorePatterns": ["api"]
+  "ignorePatterns": ["api", "CHANGELOG.md"]
 }
