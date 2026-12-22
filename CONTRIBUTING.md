@@ -52,9 +52,10 @@ What a reader does not need to see goes in an HTML comment above the fence. The 
 
 ## The documentation site
 
-The pages are in `docs/`; `docs/.vitepress/sidebar.ts` lists them, and a page that is not there fails a test. Links between pages are relative and name the `.md` file, so they work on GitHub too. The site has its own dependencies:
+The pages are in `docs/`; `docs/.vitepress/sidebar.ts` lists them, and a page that is not there fails a test. Links between pages are relative and name the `.md` file, so they work on GitHub too. The site has its own dependencies, and its playground bundles the `dist/` of the repository, so build that first:
 
 ```bash
+bun run build
 cd docs
 bun install
 bun run dev

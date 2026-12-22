@@ -45,7 +45,12 @@ describe("CI", () => {
     needs?: string
     services?: Record<string, { image: string }>
     strategy?: { matrix: Record<string, string[]> }
-    steps: { uses?: string; run?: string; with?: Record<string, string> }[]
+    steps: {
+      uses?: string
+      run?: string
+      with?: Record<string, string>
+      "working-directory"?: string
+    }[]
   }
   const { jobs } = parse(readFileSync(".github/workflows/ci.yml", "utf8")) as {
     jobs: Record<string, Job>
@@ -74,8 +79,12 @@ describe("CI", () => {
 
   it("builds the site from its own lockfile before it checks it", () => {
     const steps = jobs.docs!.steps
-    const at = ["bun install --frozen-lockfile", "bun run build", "node scripts/docs-site.ts"].map(
-      (command) => steps.findIndex((s) => s.run?.startsWith(command)),
+    const at = [
+      ["docs", "bun install --frozen-lockfile"],
+      ["docs", "bun run build"],
+      [undefined, "node scripts/docs-site.ts"],
+    ].map(([directory, command]) =>
+      steps.findIndex((s) => s["working-directory"] === directory && s.run?.startsWith(command!)),
     )
     expect(at[0]).toBeGreaterThan(-1)
     expect(at).toEqual(at.toSorted((a, b) => a - b))
