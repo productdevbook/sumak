@@ -119,6 +119,12 @@ export interface SumakPlugin {
   readonly targets?: PluginTargets
 
   /**
+   * The tables whose rows this plugin filters, by schema key, under the name its errors carry. A SQL
+   * file that uses one of them is refused, because a file is not rewritten.
+   */
+  readonly rowScope?: { readonly plugin: string; readonly tables: readonly string[] }
+
+  /**
    * Called when the plugin joins a `Sumak`, before its targets are checked: a column name the
    * plugin defaults to is a database name, and this returns the plugin with the key behind it.
    */

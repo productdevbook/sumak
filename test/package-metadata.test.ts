@@ -9,6 +9,9 @@ const pkg = JSON.parse(readFileSync("package.json", "utf8")) as {
   version: string
   engines: { node: string }
   exports: Record<string, { types: string; default: string }>
+  peerDependencies: Record<string, string>
+  peerDependenciesMeta: Record<string, { optional: boolean }>
+  typescript: { contentMapper: Record<string, unknown> }
 }
 
 describe("package.json", () => {
@@ -18,6 +21,20 @@ describe("package.json", () => {
 
   it("has no runtime dependencies", () => {
     expect(pkg.dependencies).toBeUndefined()
+  })
+
+  it("is the content mapper of .sql files, and says nothing about their output", () => {
+    expect(pkg.typescript.contentMapper).toEqual({
+      exec: ["node", "dist/sql/mapper.mjs"],
+      extensions: [".sql"],
+      dynamicConfig: true,
+    })
+    expect(() => readFileSync(resolve("src/sql/mapper.ts"), "utf8")).not.toThrow()
+  })
+
+  it("asks for a database to describe SQL files with, and only as an option", () => {
+    expect(Object.keys(pkg.peerDependencies)).toEqual(["@electric-sql/pglite"])
+    expect(pkg.peerDependenciesMeta).toEqual({ "@electric-sql/pglite": { optional: true } })
   })
 
   it("declares the oldest Node version of its release line", () => {
@@ -47,6 +64,7 @@ describe("package.json", () => {
       "./migrate",
       "./introspect",
       "./validate",
+      "./sql",
     ]) {
       expect(Object.keys(pkg.exports), key).toContain(key)
     }

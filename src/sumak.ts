@@ -846,6 +846,11 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     }
   }
 
+  /** @internal The tables a plugin filters by row, which a SQL file must not bypass. */
+  rowScopes(): readonly { readonly plugin: string; readonly tables: readonly string[] }[] {
+    return this.#core.plugins.flatMap((plugin) => plugin.rowScope ?? [])
+  }
+
   /** What decoding the rows of `node` needs; `undefined` when its rows pass through. */
   resultPlan(node: ASTNode): ResultPlan | undefined {
     let plan = this.#plans.get(node)

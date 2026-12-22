@@ -35,7 +35,8 @@ const heavy = (file: string): boolean =>
   file === "src/printer/ddl.ts" ||
   file === "src/builder/ddl/schema-builder.ts" ||
   file.startsWith("src/migrate/") ||
-  file.startsWith("src/introspect/")
+  file.startsWith("src/introspect/") ||
+  file.startsWith("src/sql/")
 
 describe("what importing sumak bundles", () => {
   it("sees the entry files and follows imports", () => {
@@ -45,11 +46,17 @@ describe("what importing sumak bundles", () => {
   })
 
   it.each(["src/index.ts", "src/pg.ts", "src/mysql.ts", "src/sqlite.ts", "src/mssql.ts"])(
-    "%s does not reach the DDL printer, the DDL schema builder, migrate or introspect",
+    "%s does not reach the DDL printer, the DDL schema builder, migrate, introspect or the SQL files",
     (entry) => {
       expect(reachable(entry).filter(heavy)).toEqual([])
     },
   )
+
+  it("sumak/sql holds what running a file needs, not what describes one", () => {
+    const files = reachable("src/sql.ts")
+    expect(files.filter((file) => file.startsWith("src/sql/")).sort()).toEqual(["src/sql/file.ts"])
+    expect(files.filter((file) => heavy(file) && !file.startsWith("src/sql/"))).toEqual([])
+  })
 
   it("sumak/ddl is where the DDL printer comes in", () => {
     expect(reachable("src/ddl.ts")).toContain("src/printer/ddl.ts")

@@ -42,7 +42,9 @@ export interface ResultPlan {
   readonly texts?: readonly string[]
 }
 
-function withLocation(error: ResultDecodeError, tag: OutputTag): ResultDecodeError {
+type DecodedColumn = Pick<OutputTag, "codec" | "table" | "column">
+
+function withLocation(error: ResultDecodeError, tag: DecodedColumn): ResultDecodeError {
   return new ResultDecodeError({
     codec: error.codec,
     reason: error.reason,
@@ -54,7 +56,8 @@ function withLocation(error: ResultDecodeError, tag: OutputTag): ResultDecodeErr
 
 type Decoder = (value: unknown) => unknown
 
-function decoderOf(tag: OutputTag, dialect: SQLDialect): Decoder | undefined {
+/** What turns a driver's value of a column into its own; `undefined` when it passes through. */
+export function decoderOf(tag: DecodedColumn, dialect: SQLDialect): Decoder | undefined {
   const { codec } = tag
   if (codec === undefined || codec.passes?.decode?.includes(dialect)) return undefined
   return (value) => {
