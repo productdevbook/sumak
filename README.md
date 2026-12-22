@@ -180,15 +180,11 @@ The pages are in [`docs/`](./docs/index.md).
 
 ## Benchmarks
 
-`bench/compile.bench.ts` pits sumak's query compiler against **kysely 0.29.5** and **drizzle-orm 1.0.0-rc.4** on 48 shapes. sumak wins 32 of them; it is faster than drizzle on all 48, by 2.2×–14.7×, and trades with kysely — up to 2.5× ahead, up to 1.9× behind on WHERE chains and scalar functions. Full numbers, the list of what it loses and why, and per-compile wall time in [`bench/README.md`](./bench/README.md).
-
-Run locally:
+The workflow [`bench.yml`](https://github.com/productdevbook/sumak/actions/workflows/bench.yml) measures sumak against the installed kysely and drizzle-orm: building and printing 48 statements, reusing a compiled one, whole calls that return rows, the first 100 calls, the cold start and the bundle size. The current table is in the summary of its latest run and in the artifact `bench-results`. [`bench/README.md`](./bench/README.md) says how to read it and how to run it locally:
 
 ```bash
-bunx vitest bench --run bench/compile.bench.ts
+bun run build && node bench/measure.ts
 ```
-
-A regression guard (`PERF_GUARD=1 bunx vitest run bench/regression.test.ts`) holds a loose floor per scenario so accidental 2× slowdowns show up in CI; see [`bench/baseline.json`](./bench/baseline.json).
 
 Prisma is intentionally excluded — it is a code-gen + engine layer, not a pure query builder, so a compile-time comparison would be a category error.
 

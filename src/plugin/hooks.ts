@@ -122,4 +122,17 @@ export class Hookable {
     for (const [name, handlers] of this._hooks) copy._hooks.set(name, [...handlers])
     return copy
   }
+
+  /** Whether a hook has a handler. */
+  hasHook(name: HookName): boolean {
+    return (this._hooks.get(name)?.length ?? 0) > 0
+  }
+
+  /** Whether a handler runs while a query is compiled: every hook except `result:transform`. */
+  hasCompileHooks(): boolean {
+    for (const [name, handlers] of this._hooks) {
+      if (name !== "result:transform" && handlers.length > 0) return true
+    }
+    return false
+  }
 }
