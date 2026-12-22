@@ -10,7 +10,6 @@ import { sequenceRows } from "./pg-sequences.ts"
 import type {
   IntrospectedColumn,
   IntrospectedConstraints,
-  IntrospectedDeferral,
   IntrospectedGrant,
   IntrospectedIndex,
   IntrospectedIndexColumn,
@@ -452,7 +451,7 @@ interface TableKeys {
     name: string
     columns: string[]
     nullsNotDistinct: boolean
-    deferrable?: IntrospectedDeferral
+    deferrable?: { readonly initiallyDeferred: boolean }
   }[]
   foreignKeys: {
     name: string
@@ -460,7 +459,7 @@ interface TableKeys {
     references: { table: string; columns: string[] }
     onDelete: string
     onUpdate: string
-    deferrable?: IntrospectedDeferral
+    deferrable?: { readonly initiallyDeferred: boolean }
   }[]
 }
 

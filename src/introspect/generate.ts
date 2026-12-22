@@ -5,7 +5,6 @@ import { resolveSequence } from "../schema/sequence.ts"
 import { joinTableKey } from "../schema/table-key.ts"
 import type {
   IntrospectedColumn,
-  IntrospectedDeferral,
   IntrospectedEnum,
   IntrospectedFunction,
   IntrospectedGrant,
@@ -914,7 +913,7 @@ function renderTableOptions(
 const isAction = (action: string | undefined): action is string =>
   action !== undefined && action !== "" && action !== "NO ACTION"
 
-const deferralCode = (d: IntrospectedDeferral): string =>
+const deferralCode = (d: { readonly initiallyDeferred: boolean }): string =>
   d.initiallyDeferred ? "{ initiallyDeferred: true }" : "true"
 
 function renderIndexes(

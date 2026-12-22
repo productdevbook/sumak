@@ -10,7 +10,6 @@ import { generatedExpression, indexTerms, namedKeys } from "./sqlite-sql.ts"
 import type {
   IntrospectedColumn,
   IntrospectedConstraints,
-  IntrospectedDeferral,
   IntrospectedIndex,
   IntrospectedIndexColumn,
   IntrospectedSchema,
@@ -138,10 +137,12 @@ export async function introspectSqlite(driver: Driver): Promise<IntrospectedSche
       references: { table: string; columns: readonly string[] }
       onDelete?: string
       onUpdate?: string
-      deferrable?: IntrospectedDeferral
+      deferrable?: { readonly initiallyDeferred: boolean }
     }> = []
     const deferrals = t.sql ? deferrableKeys(t.sql) : []
-    const deferralOf = (columns: readonly string[]): { deferrable?: IntrospectedDeferral } => {
+    const deferralOf = (
+      columns: readonly string[],
+    ): { deferrable?: { readonly initiallyDeferred: boolean } } => {
       const deferrable = deferrals.find((k) => sameNames(k.columns, columns))?.deferrable
       return deferrable ? { deferrable } : {}
     }

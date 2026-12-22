@@ -514,6 +514,22 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    */
   $onUpdate(fn: () => Exclude<U, undefined>): ColumnBuilder<S, I, U, D, R, A>;
   /**
+   * The database sets the column to the current time in every UPDATE that changes the row and does not
+   * set the column: `ON UPDATE CURRENT_TIMESTAMP`, with the precision of the column. MySQL and MariaDB
+   * only, on a timestamp or datetime column; printing DDL for another database throws
+   * `UnsupportedDialectFeatureError`. `$onUpdate()` does it in the application, on every database.
+   *
+   * Without a call a migration leaves a live column as it is; `.onUpdateNow(false)` takes it off.
+   *
+   * ```ts
+   * import { sql, timestamp } from "sumak"
+   *
+   * timestamp().notNull().defaultTo(sql\`CURRENT_TIMESTAMP\`).onUpdateNow()
+   * // mysql: datetime(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
+   * ```
+   */
+  onUpdateNow(on?: boolean): ColumnBuilder<S, I, U, D, R, A>;
+  /**
    * Hides the values of this column in everything sumak writes: `log`, `debugLogger` and
    * OpenTelemetry spans print `<redacted>`, also with `params: "show"`. With one sensitive column
    * in the schema, a value that is not tied to a column that is not sensitive is hidden too: one in
@@ -543,13 +559,38 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    * text().unique() // default: NULLs are distinct
    * text().unique({ nullsNotDistinct: true }) // at most one NULL row
    * ```
+   *
+   * `deferrable` is PostgreSQL only too: `{ deferrable: { initiallyDeferred: true } }` checks the
+   * column at commit, so two rows can swap their values. PostgreSQL refuses such a constraint as the
+   * target of `onConflict` and of a foreign key.
    */
   unique(opts?: {
     nullsNotDistinct?: boolean;
+    deferrable?: Deferrable;
   }): ColumnBuilder<S, I, U, D, R, A>;
   references<const T extends string, const C extends string>(table: T, column: C): ColumnBuilder<S, I, U, D, `${T}.${C}`, A>;
   onDelete(action: ForeignKeyAction): ColumnBuilder<S, I, U, D, R, A>;
   onUpdate(action: ForeignKeyAction): ColumnBuilder<S, I, U, D, R, A>;
+  /**
+   * The foreign key of `.references()` can be checked at commit instead of after each statement:
+   * `DEFERRABLE`, and with `initiallyDeferred` `DEFERRABLE INITIALLY DEFERRED`. Two rows that point
+   * at each other can then be inserted in one transaction. PostgreSQL and SQLite; the other databases
+   * refuse it when DDL is printed. On SQLite a key without `initiallyDeferred` is still checked after
+   * each statement, unless `PRAGMA defer_foreign_keys` is on.
+   *
+   * `.deferrable(false)` says that the key is not deferrable. Without a call, a migration leaves the
+   * deferral a live key has as it is.
+   *
+   * ```ts
+   * import { integer } from "sumak"
+   *
+   * integer().references("nodes", "id").deferrable({ initiallyDeferred: true })
+   * // pg: integer REFERENCES "nodes"("id") DEFERRABLE INITIALLY DEFERRED
+   * ```
+   */
+  deferrable(options?: false | {
+    readonly initiallyDeferred?: boolean;
+  }): ColumnBuilder<S, I, U, D, R, A>;
   /**
    * Attach a CHECK constraint to this column.
    *
@@ -605,6 +646,25 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
    */
   oneOf<const V extends readonly [string, ...string[]]>(this: ColumnBuilder<string | null, any, any, any, R>, values: V): ColumnBuilder<Retype<S, V[number]>, Retype<I, V[number]>, Retype<U, V[number]>, D, R>;
   /**
+   * The collation of a text column: how its values compare and sort, in every query and index. One
+   * name is used on every database; a record names one for each, and printing DDL for a database it
+   * lacks throws `UnsupportedDialectFeatureError`. A collation of a single query is
+   * `Expression.collate()`.
+   *
+   * Without a call the column has the default of the database, and a migration leaves the collation a
+   * live column has as it is. To go back to the default, name it: `"default"` on PostgreSQL,
+   * `"BINARY"` on SQLite.
+   *
+   * ```ts
+   * import { text, varchar } from "sumak"
+   *
+   * text().notNull().collate("NOCASE") // sqlite: text COLLATE "NOCASE" NOT NULL
+   * varchar(255).collate({ pg: "und-x-icu", mysql: "utf8mb4_bin" })
+   * // pg: varchar(255) COLLATE "und-x-icu", mysql: varchar(255) COLLATE utf8mb4_bin
+   * ```
+   */
+  collate(this: ColumnBuilder<string | null, any, any, any, any, any>, collation: string | Readonly<Partial<Record<SQLDialect, string>>>): ColumnBuilder<S, I, U, D, R, A>;
+  /**
    * The name the database gives this column when it is not the key it is declared under. It wins
    * over the schema's `casing`.
    *
@@ -618,6 +678,26 @@ export declare class ColumnBuilder<S, I = S, U = I, D extends boolean = boolean,
 }
 ````
 
+## ColumnCollation
+
+- stability: stable
+- declared in: dist/ast/ddl-nodes.d.mts
+
+````ts
+/**
+ * The name of a collation, or its name on each database.
+ *
+ * ```ts
+ * import { text } from "sumak"
+ * import type { ColumnCollation } from "sumak"
+ *
+ * const ignoreCase = { sqlite: "NOCASE", mysql: "utf8mb4_0900_ai_ci" } satisfies ColumnCollation
+ * text().collate(ignoreCase) // sqlite: text COLLATE "NOCASE"
+ * ```
+ */
+export type ColumnCollation = string | Readonly<Partial<Record<SQLDialect, string>>>;
+````
+
 ## ColumnDef
 
 - stability: stable
@@ -628,6 +708,14 @@ export interface ColumnDef {
   readonly dataType: string;
   /** Set by `customType`: the type per dialect. A dialect without an entry is refused when DDL is printed. */
   readonly dialectTypes?: Partial<Record<SQLDialect, string>>;
+  /** Set by `.collate()`. */
+  readonly collation?: ColumnCollation;
+  /** On a column read from a live database: the collation it has and the schema does not declare. */
+  readonly keptCollation?: string;
+  /** Set by `.onUpdateNow()`. */
+  readonly onUpdateNow?: boolean;
+  /** On a column read from a live database: it has ON UPDATE CURRENT_TIMESTAMP and the schema does not say so. */
+  readonly keptOnUpdateNow?: boolean;
   readonly isNotNull: boolean;
   readonly hasDefault: boolean;
   /** Literal default value. Set when the caller wrote `.defaultTo(123)`. */
@@ -650,6 +738,8 @@ export interface ColumnDef {
    * MySQL/SQLite/MSSQL.
    */
   readonly uniqueNullsNotDistinct?: boolean;
+  /** Set by `.unique({ deferrable })`; PostgreSQL only. */
+  readonly uniqueDeferrable?: Deferrable;
   readonly isGenerated: boolean;
   /** Set by `namedEnum().column()`; `defineSchema` requires the enum to be listed. */
   readonly enumName?: string;
@@ -672,6 +762,7 @@ export interface ColumnDef {
     column: string;
     onDelete?: ForeignKeyAction;
     onUpdate?: ForeignKeyAction;
+    deferrable?: Deferrable;
   };
   /**
    * Optional human-readable comment attached to the column. Set via
@@ -1151,6 +1242,29 @@ export type DefaultThunk<T = unknown> = (context: any) => T | null;
  * from the INSERT's column list.
  */
 export type DefaultsConfig = Readonly<Record<string, TableDefaults>>;
+````
+
+## Deferrable
+
+- stability: stable
+- declared in: dist/ast/ddl-nodes.d.mts
+
+````ts
+/**
+ * When a key is checked. `true` is `DEFERRABLE`, `{ initiallyDeferred: true }` is `DEFERRABLE
+ * INITIALLY DEFERRED`, and `false` is the default: after each statement, and never later.
+ *
+ * ```ts
+ * import { text } from "sumak"
+ * import type { Deferrable } from "sumak"
+ *
+ * const atCommit: Deferrable = { initiallyDeferred: true }
+ * text().unique({ deferrable: atCommit }) // pg: text UNIQUE DEFERRABLE INITIALLY DEFERRED
+ * ```
+ */
+export type Deferrable = boolean | {
+  readonly initiallyDeferred?: boolean;
+};
 ````
 
 ## DeleteBuilder
@@ -3743,6 +3857,34 @@ export declare const FEATURES: {
     };
     readonly hint: "Use a unique index.";
   };
+  /** `DEFERRABLE [INITIALLY DEFERRED]` on a foreign key. */
+  readonly DEFERRABLE_FOREIGN_KEYS: {
+    readonly label: "DEFERRABLE foreign key";
+    readonly dialects: readonly ["pg", "sqlite"];
+    readonly since: {
+      readonly pg: "15";
+      readonly sqlite: "3.45";
+    };
+    readonly hint: "Insert the referenced row first, or make the column nullable and set it afterwards.";
+  };
+  readonly DEFERRABLE_UNIQUE: {
+    readonly label: "DEFERRABLE unique constraint";
+    readonly dialects: readonly ["pg"];
+    readonly since: {
+      readonly pg: "15";
+    };
+    readonly hint: "Move the values through one that no row has.";
+  };
+  /** `ON UPDATE CURRENT_TIMESTAMP` on a column. */
+  readonly ON_UPDATE_NOW: {
+    readonly label: "ON UPDATE CURRENT_TIMESTAMP";
+    readonly dialects: readonly ["mysql"];
+    readonly since: {
+      readonly mysql: "8.4";
+      readonly mariadb: "10.11";
+    };
+    readonly hint: "Use $onUpdate() on the column, or a trigger.";
+  };
   readonly CASCADE_DROP: {
     readonly label: "DROP ... CASCADE";
     readonly dialects: readonly ["pg"];
@@ -4332,6 +4474,11 @@ export interface ForeignKeyDef {
   };
   readonly onDelete?: ForeignKeyAction;
   readonly onUpdate?: ForeignKeyAction;
+  /**
+   * PostgreSQL and SQLite: `true` is `DEFERRABLE`, `{ initiallyDeferred: true }` checks the key at
+   * commit, `false` never defers it. Without it, a migration leaves the deferral of a live key alone.
+   */
+  readonly deferrable?: Deferrable;
 }
 ````
 
@@ -9706,7 +9853,8 @@ export declare abstract class UnexpectedRowCountError extends SumakError {
  * columns are treated as equal for uniqueness (default: distinct).
  * Only PG supports the modifier; the DDL printer throws
  * `UnsupportedDialectFeatureError` on MySQL/SQLite/MSSQL when the flag
- * is on.
+ * is on. `deferrable` is PostgreSQL only as well: `true` is `DEFERRABLE`,
+ * `{ initiallyDeferred: true }` checks the constraint at commit.
  *
  * @experimental
  */
@@ -9714,6 +9862,7 @@ export type UniqueDef = readonly string[] | {
   name?: string;
   columns: readonly string[];
   nullsNotDistinct?: boolean;
+  deferrable?: Deferrable;
 };
 ````
 

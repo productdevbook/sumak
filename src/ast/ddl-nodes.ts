@@ -11,10 +11,28 @@ export type ForeignKeyAction = "NO ACTION" | "RESTRICT" | "CASCADE" | "SET NULL"
 /**
  * When a key is checked. `true` is `DEFERRABLE`, `{ initiallyDeferred: true }` is `DEFERRABLE
  * INITIALLY DEFERRED`, and `false` is the default: after each statement, and never later.
+ *
+ * ```ts
+ * import { text } from "sumak"
+ * import type { Deferrable } from "sumak"
+ *
+ * const atCommit: Deferrable = { initiallyDeferred: true }
+ * text().unique({ deferrable: atCommit }) // pg: text UNIQUE DEFERRABLE INITIALLY DEFERRED
+ * ```
  */
 export type Deferrable = boolean | { readonly initiallyDeferred?: boolean }
 
-/** The name of a collation, or its name on each database. */
+/**
+ * The name of a collation, or its name on each database.
+ *
+ * ```ts
+ * import { text } from "sumak"
+ * import type { ColumnCollation } from "sumak"
+ *
+ * const ignoreCase = { sqlite: "NOCASE", mysql: "utf8mb4_0900_ai_ci" } satisfies ColumnCollation
+ * text().collate(ignoreCase) // sqlite: text COLLATE "NOCASE"
+ * ```
+ */
 export type ColumnCollation = string | Readonly<Partial<Record<SQLDialect, string>>>
 
 export interface ColumnDefinitionNode {
