@@ -248,6 +248,77 @@ const schema = defineSchema({
 - A live column that has a collation of its own keeps it, with a warning, while the schema does not mention it. To go back to the default, name it: `"default"` on PostgreSQL, `"BINARY"` on SQLite, and on MySQL and SQL Server the collation of the table or the database.
 - For one query, use [`.collate()` of an expression](./expressions.md).
 
+## Computed fields
+
+`withComputed()` gives an expression over the columns of one table a name. A query reads it like a column:
+
+```ts
+import { defineSchema, serial, sql, sumak, text, withComputed } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const schema = withComputed(
+  defineSchema({
+    tables: {
+      users: { id: serial().primaryKey(), first: text().notNull(), last: text().notNull() },
+    },
+  }),
+  { users: ({ users }) => ({ fullName: sql<string>`${users.first} || ' ' || ${users.last}` }) },
+)
+const db = sumak({ dialect: pgDialect(), schema })
+
+db.selectFrom("users").select("id", "fullName").orderBy("fullName").toSQL()
+// SELECT "id", ("users"."first" || ' ' || "users"."last") AS "fullName" FROM "users" ORDER BY "fullName" ASC
+
+db.selectFrom("users")
+  .select("id")
+  .where(({ users }) => users.fullName.eq("Ada Lovelace"))
+  .toSQL()
+// SELECT "id" FROM "users" WHERE (("users"."first" || ' ' || "users"."last") = $1)
+// params: ["Ada Lovelace"]
+```
+
+- The database does not know the field: a migration does not see it, `selectAll()` leaves it out and no write takes it. For a value the database stores, use `.generatedAlwaysAs()` on a column.
+- A second `withComputed()` can use the fields of the first. Call it before `.views()` when a view reads a field.
+- A name that is a column or a relation of the table throws `InvalidSchemaError`.
+
+## Partitioned tables
+
+On PostgreSQL `partitionBy` splits a table by `range`, `list` or `hash`, and `partitions` names the parts:
+
+```ts
+import { defineSchema, defineTable, integer, timestamptz } from "sumak"
+
+const schema = defineSchema({
+  tables: {
+    events: defineTable(
+      "events",
+      { id: integer().notNull(), at: timestamptz().notNull() },
+      {
+        constraints: { primaryKey: ["id", "at"] },
+        partitionBy: { range: ["at"] },
+        partitions: {
+          events_2026: { from: "2026-01-01T00:00:00Z", to: "2027-01-01T00:00:00Z" },
+          events_rest: "default",
+        },
+      },
+    ),
+  },
+})
+// PostgreSQL: CREATE TABLE "events" ("id" integer NOT NULL, "at" timestamptz NOT NULL, PRIMARY KEY ("id", "at")) PARTITION BY RANGE ("at")
+// PostgreSQL: CREATE TABLE "events_2026" PARTITION OF "events" FOR VALUES FROM ('2026-01-01T00:00:00Z') TO ('2027-01-01T00:00:00Z')
+// PostgreSQL: CREATE TABLE "events_rest" PARTITION OF "events" DEFAULT
+```
+
+- You query `events`; PostgreSQL finds the partition.
+- `from` belongs to a partition and `to` does not. An end you leave out is open. Write an offset in the bounds of a `timestamptz()` column, or they depend on the time zone of the session.
+- A list partition is `{ in: ["eu", null] }`, a hash partition `{ modulus: 4, remainder: 0 }`.
+- A primary key or a unique key must hold every column of `partitionBy`.
+- Without `partitions` a migration leaves the partitions of the database alone, for a tool that makes them, such as pg_partman. `{}` says that there are none.
+- A migration creates a new partition and drops one you removed, with its rows, so that needs `allowDestructive`. New bounds are a `DETACH` and an `ATTACH`. Another `partitionBy` throws `InvalidMigrationPlanError`.
+- A new partition makes PostgreSQL scan and lock the default partition.
+- Another database throws `UnsupportedDialectFeatureError` when DDL is printed; queries work.
+- `sumak/ddl` has `.partitionBy()` and `.partitionOf()` on `createTable()`, and `.attachPartition()` and `.detachPartition()` on `alterTable()`.
+
 ## Enumerated text columns
 
 ```ts

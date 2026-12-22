@@ -4,7 +4,7 @@
 
 The examples use the schema and `db` of [Getting started](./getting-started.md#quick-start).
 
-About 145 SQL functions, each defined once. They accept an expression or a plain value (bound as a parameter) and return an `Expression` with a null-aware type: `sum` of an `integer()` column is `number | null`, `count` is `number`, `upper(x)` is null only when `x` can be.
+The SQL functions, each defined once. They accept an expression or a plain value (bound as a parameter) and return an `Expression` with a null-aware type: `sum` of an `integer()` column is `number | null`, `count` is `number`, `upper(x)` is null only when `x` can be.
 
 **Functions are exported per dialect**, from `sumak/pg`, `sumak/mysql`, `sumak/sqlite` and `sumak/mssql`. A function a database lacks is not exported from its entry, so using it is an import error; where a function exists but a form of it does not, the printer throws `UnsupportedDialectFeatureError` when the query is compiled. Nothing is printed that the database cannot run.
 

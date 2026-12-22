@@ -48,6 +48,8 @@ export const sidebar: SidebarGroup[] = [
       { text: "Raw SQL", link: "/raw-sql" },
       { text: "SQL files", link: "/sql-files" },
       { text: "Full-text search", link: "/full-text-search" },
+      { text: "Ranges", link: "/ranges" },
+      { text: "PostGIS", link: "/postgis" },
       { text: "Temporal tables", link: "/temporal-tables" },
     ],
   },

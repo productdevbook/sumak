@@ -49,6 +49,52 @@ db.selectFrom("users")
 - A relation creates no foreign key, and a migration does not see it. Many to many goes through the join table with two levels of `with`.
 - `multiTenant`, `softDelete` and `caslAuthz` filter the related tables too. `.with("name", query)` still adds a CTE.
 
+## Filter, count and order by a relation
+
+`relations(schema)` gives each relation three functions: `exists`, `notExists` and `count`. They take the columns of the parent table and, if you want, a condition on the related rows.
+
+```ts
+import { defineSchema, integer, relations, serial, sumak, text } from "sumak"
+import { pgDialect } from "sumak/pg"
+
+const schema = defineSchema({
+  tables: {
+    users: { id: serial().primaryKey(), name: text().notNull() },
+    posts: { id: serial().primaryKey(), userId: integer().notNull(), views: integer().notNull() },
+  },
+  relations: (r) => ({
+    users: { posts: r.many("posts", { from: "id", to: "userId" }) },
+  }),
+})
+const db = sumak({ dialect: pgDialect(), schema })
+const { posts } = relations(schema).users
+
+db.selectFrom("users")
+  .select("id")
+  .where(({ users }) => posts.exists(users, ({ posts }) => posts.views.gt(100)))
+  .toSQL()
+// SELECT "id" FROM "users" WHERE (EXISTS (SELECT 1 FROM "posts" AS "posts_1" WHERE (("posts_1"."userId" = "users"."id") AND ("posts_1"."views" > $1))))
+// params: [100]
+
+db.selectFrom("users")
+  .select("id")
+  .where(({ users }) => posts.notExists(users))
+  .toSQL()
+// SELECT "id" FROM "users" WHERE (NOT EXISTS (SELECT 1 FROM "posts" AS "posts_1" WHERE ("posts_1"."userId" = "users"."id")))
+
+db.selectFrom("users")
+  .select("id")
+  .orderBy(({ users }) => posts.count(users).desc())
+  .toSQL()
+// SELECT "id" FROM "users" ORDER BY (SELECT COUNT(*) FROM "posts" AS "posts_1" WHERE ("posts_1"."userId" = "users"."id")) DESC
+```
+
+- They are expressions: use them in a select list, WHERE, HAVING, ORDER BY and `or()`, in the WHERE of an update or a delete, and in the `where` of a `.with()`. A condition can hold a condition on the next relation.
+- `count` is 0 when there is no related row. For "every post has 100 views", write `notExists` with the opposite condition.
+- `multiTenant`, `softDelete` and `caslAuthz` filter the related rows too.
+- A CTE with the name of the related table, or a table of your own under the alias the relation gets (`posts_1`), throws `InvalidQueryError`.
+- MySQL cannot read the table that an UPDATE or a DELETE writes, so such a condition throws `UnsupportedDialectFeatureError` there. MariaDB can.
+
 ## Nested rows by hand
 
 `jsonArrayFrom(query)` and `jsonObjectFrom(query)` are the same thing for any query. `jsonObjectFrom` gives the first row or `null`.

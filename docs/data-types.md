@@ -129,12 +129,13 @@ const schema = defineSchema({
 })
 ```
 
-| Factory                                                                               | Type                    | In the application                                                            |
-| ------------------------------------------------------------------------------------- | ----------------------- | ----------------------------------------------------------------------------- |
-| `inet()`, `cidr()`, `macaddr()`, `tsvector()`, `citext()`, `geometry()`               | the same name           | `string` (`geometry` is PostGIS's hex text; the database needs the extension) |
-| `int4range()`, `int8range()`, `numrange()`, `tsrange()`, `tstzrange()`, `daterange()` | the same name           | `string`, the text form `[1,5)`                                               |
-| `vector(n)`                                                                           | `vector(n)` (pgvector)  | `number[]`; a value of another length throws                                  |
-| `column.array(dims = 1)`                                                              | `text[]`, `integer[][]` | `T[]`, nested once per dimension                                              |
+| Factory                                                                                | Type                    | In the application                                                                                               |
+| -------------------------------------------------------------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `inet()`, `cidr()`, `macaddr()`, `tsvector()`, `citext()`, `geometry()`, `geography()` | the same name           | `string` (`citext` and `geometry` need their extension)                                                          |
+| `int4range()`, `int8range()`, `numrange()`, `tsrange()`, `tstzrange()`, `daterange()`  | the same name           | `string`, the text form `[1,5)`; an object with `{ mode: "object" }`, and multiranges: see [Ranges](./ranges.md) |
+| `geometry(shape, srid)`, `geography(shape, srid)`                                      | `geometry(Point,4326)`  | a GeoJSON object: see [PostGIS](./postgis.md)                                                                    |
+| `vector(n)`                                                                            | `vector(n)` (pgvector)  | `number[]`; a value of another length throws                                                                     |
+| `column.array(dims = 1)`                                                               | `text[]`, `integer[][]` | `T[]`, nested once per dimension                                                                                 |
 
 The dimensions of `.array(n)` are documentation: PostgreSQL stores them (`attndims`) but accepts an array of any depth in the column. An element is `null` where the column is nullable, so write `.notNull()` before `.array()` for `string[]`. `.array()` works on every factory including `customType`; an array's elements go through the element's codec, so `timestamptz().array()` is `Date[]`. An array default is written `.defaultTo(["a", "b"])` and printed as the literal `'{"a","b"}'`.
 
