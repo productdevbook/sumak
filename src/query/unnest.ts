@@ -3,7 +3,7 @@ import { hasParameter } from "../ast/parameterless.ts"
 import { isPlaceholder } from "../builder/compiled.ts"
 import { unsupportedForm } from "../dialect/features.ts"
 import { InvalidQueryError } from "../errors.ts"
-import type { ColumnBuilder } from "../schema/column.ts"
+import type { ColumnBuilder, ColumnDef } from "../schema/column.ts"
 import { Bound } from "../utils/bind.ts"
 
 type Columns = Readonly<Record<string, ColumnBuilder<any, any, any>>>
@@ -33,6 +33,15 @@ function elementType(dataType: string): string {
     .replace(/\s+/g, " ")
     .trim()
   return TYPES[bare.toLowerCase()] ?? bare
+}
+
+/** The PostgreSQL type a parameter of this column is cast to, without a length or a precision. */
+export function castTypeOf(def: ColumnDef): string | undefined {
+  const declared = (def.dialectTypes === undefined ? def.dataType : def.dialectTypes.pg)?.trim()
+  if (declared === undefined) return undefined
+  const element = declared.replace(/(?:\s*\[\d*\])+$/, "")
+  const isArray = def.arrayDims !== undefined || element !== declared
+  return isArray ? `${elementType(element)}[]` : elementType(element)
 }
 
 const isDefault = (value: ExpressionNode): boolean =>

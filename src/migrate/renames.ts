@@ -2,6 +2,7 @@ import type { AlterTableNode, CreatePolicyNode, CreateTriggerNode } from "../ast
 import type { TableRefNode } from "../ast/nodes.ts"
 import { InvalidMigrationPlanError } from "../errors.ts"
 import { ColumnBuilder } from "../schema/column.ts"
+import { mapPartitionBy } from "../schema/partitions.ts"
 import type { GrantDef } from "../schema/role.ts"
 import { joinTableKey, splitTableKey } from "../schema/table-key.ts"
 import type {
@@ -306,6 +307,9 @@ export function renameDefinitions(
     ...(table.indexes === undefined
       ? {}
       : { indexes: table.indexes.map((i) => mapIndex(i, key, names)) }),
+    ...(table.partitionBy === undefined
+      ? {}
+      : { partitionBy: mapPartitionBy(table.partitionBy, (c) => names.column(key, c)) }),
   }
 }
 

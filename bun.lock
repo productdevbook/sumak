@@ -44,6 +44,7 @@
         "zod": "^4.6.7",
       },
       "peerDependencies": {
+        "@aws-sdk/client-rds-data": "^3.188.0",
         "@electric-sql/pglite": ">=0.3.0 <0.7",
         "@libsql/client": "^0.18.0",
         "@neondatabase/serverless": "^1.0.0",
@@ -56,6 +57,7 @@
         "postgres": "^4.1.1",
       },
       "optionalPeers": [
+        "@aws-sdk/client-rds-data",
         "@electric-sql/pglite",
         "@libsql/client",
         "@neondatabase/serverless",

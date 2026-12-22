@@ -3,7 +3,17 @@ import { beforeAll, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import {
+  anyOf,
+  array,
+  arrayAgg,
+  concat,
+  count,
   dateDiff,
+  greatest,
+  jsonAgg,
+  jsonBuildObject,
+  sqlFn,
+  toJson,
   highlight,
   jsonConcat,
   jsonContainedBy,
@@ -54,6 +64,53 @@ beforeAll(async () => {
     ANALYZE many_docs;
   `)
 }, 60_000)
+
+it("concat() takes plain values of any type", async () => {
+  const rows = await connect()
+    .selectFrom("docs")
+    .select(({ docs }) => ({ text: concat("#", docs.id, " ", docs.body, 5) }))
+    .where(({ docs }) => docs.id.eq(4))
+    .many()
+  expect(rows).toEqual([{ text: "#4 no animal5" }])
+})
+
+it("functions of any type take plain values", async () => {
+  const rows = await connect()
+    .selectFrom("docs")
+    .select({
+      built: jsonBuildObject({ a: "a", b: 1, c: 1.5, d: true, e: null, g: [1, 2] }),
+      json: toJson(1),
+      made: sqlFn("jsonb_build_array", 1, "a"),
+      top: greatest(9, 10),
+      list: array([1, 2]),
+    })
+    .limit(1)
+    .many()
+  expect(rows).toEqual([
+    {
+      built: { a: "a", b: 1, c: 1.5, d: true, e: null, g: [1, 2] },
+      json: 1,
+      made: [1, "a"],
+      top: 10,
+      list: [1, 2],
+    },
+  ])
+  const totals = await connect()
+    .selectFrom("docs")
+    .select({ n: count(1), all: jsonAgg(1), each: arrayAgg("x") })
+    .many()
+  expect(totals).toEqual([{ n: 4, all: [1, 1, 1, 1], each: ["x", "x", "x", "x"] }])
+})
+
+it("an array of numbers is compared with an integer column", async () => {
+  const rows = await connect()
+    .selectFrom("docs")
+    .select("id")
+    .where(({ docs }) => docs.id.eq(anyOf(array([1, 3]))))
+    .orderBy("id")
+    .many()
+  expect(rows).toEqual([{ id: 1 }, { id: 3 }])
+})
 
 describe("jsonb functions on PostgreSQL", () => {
   const ids = async (predicate: "contains" | "containedBy", value: unknown) => {

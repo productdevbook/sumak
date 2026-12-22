@@ -3,7 +3,7 @@ import { INTEGER_KEY } from "../schema/fts5.ts"
 import { camel, roundTrips, snake as snakeOf } from "../schema/name-map.ts"
 import { resolveRole, TABLE_PRIVILEGES } from "../schema/role.ts"
 import { resolveSequence } from "../schema/sequence.ts"
-import { joinTableKey } from "../schema/table-key.ts"
+import { joinTableKey, splitTableKey } from "../schema/table-key.ts"
 import type { Fts5Options } from "../schema/table.ts"
 import type {
   IntrospectedColumn,
@@ -126,7 +126,7 @@ function keyOf(names: Naming, table: string, column: string): string {
  *    are written in `indexes`.
  *  - A SQLite FTS5 table is `fts5(name, columns, options)`; the triggers it creates itself are not
  *    listed.
- *
+ *  - The `partitionBy` and `partitions` of a PostgreSQL partitioned table.
  *  - A generated column is `.generatedAlwaysAs(sql\`…\`)`, a column comment `.comment(…)` with
  *    the same text as a JSDoc block above the column.
  *
@@ -154,7 +154,14 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
   const includeImport = opts.includeImport ?? true
   const names = naming(schema, opts.casing ?? "auto")
   const jsonTypes = resolveTypes(schema, opts.types ?? {})
-  const namespaces = schema.schemas ?? []
+  const namespaces = [
+    ...new Set([
+      ...(schema.schemas ?? []),
+      ...schema.tables.flatMap((t) =>
+        Object.keys(t.partitions ?? {}).flatMap((name) => splitTableKey(name).schema ?? []),
+      ),
+    ]),
+  ]
   const sequences = schema.sequences ?? []
   const roles = schema.roles ?? []
   const grants = schema.grants ?? []
@@ -680,7 +687,8 @@ function renderTables(
       (t.constraints?.foreignKeys?.length ?? 0) > 0 ||
       (t.indexes?.length ?? 0) > 0 ||
       t.strict === true ||
-      t.withoutRowid === true
+      t.withoutRowid === true ||
+      t.partitionBy !== undefined
     if (t.fts5 !== undefined) {
       usedFactories.add("fts5")
       lines.push(`${indent}  ${identifier(t.name)}: fts5(${str(t.name)}, {`)
@@ -902,6 +910,17 @@ function renderTableOptions(
   const lines = [`${indent}  }, {`]
   if (t.strict) lines.push(`${indent}    strict: true,`)
   if (t.withoutRowid) lines.push(`${indent}    withoutRowid: true,`)
+  if (t.partitionBy !== undefined) {
+    const [strategy, columns] = Object.entries(t.partitionBy)[0]!
+    lines.push(`${indent}    partitionBy: { ${strategy}: ${list(t.name, columns)} },`)
+    lines.push(`${indent}    partitions: {`)
+    for (const [name, def] of Object.entries(t.partitions ?? {})) {
+      const fields = Object.entries(def).map(([key, value]) => `${key}: ${str(value)}`)
+      const code = def === "default" ? str(def) : `{ ${fields.join(", ")} }`
+      lines.push(`${indent}      ${identifier(name)}: ${code},`)
+    }
+    lines.push(`${indent}    },`)
+  }
   const checks = t.constraints?.checks ?? []
   const uniques = t.constraints?.uniques ?? []
   const foreignKeys = t.constraints?.foreignKeys ?? []

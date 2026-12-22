@@ -6,6 +6,7 @@ import type { ColumnDef } from "../schema/column.ts"
 import type { AnySchema } from "../schema/define-schema.ts"
 import { cased, nameMapOf } from "../schema/name-map.ts"
 import type { NameMap, TableNames } from "../schema/name-map.ts"
+import { mapPartitionBy } from "../schema/partitions.ts"
 import { ownerOf } from "../schema/sequence.ts"
 import type { SequenceDef } from "../schema/sequence.ts"
 import { joinTableKey } from "../schema/table-key.ts"
@@ -171,6 +172,10 @@ function lowerTable(key: string, table: NormalizedTable, names: NameMap): Normal
     ...(table.strict ? { strict: true } : {}),
     ...(table.withoutRowid ? { withoutRowid: true } : {}),
     ...(table.fts5 === undefined ? {} : { fts5: lowerSearch(table.fts5, names, own) }),
+    ...(table.partitionBy === undefined
+      ? {}
+      : { partitionBy: mapPartitionBy(table.partitionBy, (c) => own.toDb.get(c) ?? c) }),
+    ...(table.partitions === undefined ? {} : { partitions: table.partitions }),
   }
 }
 

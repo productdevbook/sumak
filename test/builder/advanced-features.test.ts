@@ -45,7 +45,7 @@ describe("Variadic COALESCE", () => {
       .selectFrom("users")
       .select({ v: coalesce(val(null), val(null), val(null), val(0)) })
       .toSQL()
-    expect(q.sql).toContain("COALESCE($1, $2, $3, $4)")
+    expect(q.sql).toContain("COALESCE($1::int4, $2::int4, $3::int4, $4::int4)")
     expect(q.params).toEqual([null, null, null, 0])
   })
 })

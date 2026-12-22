@@ -248,6 +248,11 @@ export interface ParamNode {
    * never equals a number there.
    */
   affinity?: "integer" | "numeric"
+  /**
+   * Set by the builder on the values of a GROUP BY expression: a copy of the expression holds the same
+   * object, and PostgreSQL and SQL Server then bind the value once.
+   */
+  repeat?: object
 }
 
 export interface RawNode {
@@ -258,6 +263,8 @@ export interface RawNode {
   label?: string
   /** Expressions embedded in `sql`, each where its placeholder stands; the printer prints them. */
   exprs?: ExpressionNode[]
+  /** As `repeat` of a `param`, for all `params` together. */
+  repeat?: object
 }
 
 export interface SubqueryNode {

@@ -67,7 +67,13 @@ export type {
   InsertType,
   NamedEnum,
   Nullable,
+  HashPartition,
+  ListPartition,
+  PartitionBy,
+  PartitionDef,
+  PartitionValue,
   PrimaryKeyDef,
+  RangePartition,
   Schema,
   SelectType,
   GrantDef,
@@ -122,6 +128,9 @@ export type { RecursiveOptions, WithOptions } from "./query/cte.ts"
 export type { MssqlQueryHint, MssqlTableHint, QueryOptions, TableHints } from "./ast/hints.ts"
 export type { SchemaRelations } from "./query/with-relations.ts"
 export type { Relation } from "./schema/relations.ts"
+export { withComputed } from "./schema/computed.ts"
+export type { ComputedInput, ComputedOf } from "./schema/computed.ts"
+export type { Computed } from "./schema/types.ts"
 export type { SoftDeleteBuilder } from "./query/soft-delete.ts"
 export type { GraphTable } from "./query/sources.ts"
 export type { UpdateBuilder } from "./query/update.ts"

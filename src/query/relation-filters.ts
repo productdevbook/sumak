@@ -68,7 +68,7 @@ export type RelationFilters<S extends AnySchema> = {
     >
       ? RelationFilter<
           SelectRow<S["__db"], T & keyof S["__db"]>,
-          SelectRow<S["__db"], To & keyof S["__db"]>,
+          SelectRow<S["__db"] & S["__computed"], To & keyof S["__db"]>,
           N
         >
       : never

@@ -92,7 +92,7 @@ db.selectFrom("users")
   .select("id")
   .where(({ users }) => users.id.eq(anyOf(array([1, 2, 3]))))
   .toSQL()
-// SELECT "id" FROM "users" WHERE ("id" = ANY (ARRAY[$1, $2, $3]))
+// SELECT "id" FROM "users" WHERE ("id" = ANY (ARRAY[$1::int4, $2::int4, $3::int4]))
 // params: [1,2,3]
 ```
 

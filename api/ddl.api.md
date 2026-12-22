@@ -418,6 +418,10 @@ export declare class AlterTableBuilder {
    * RLS goes back to owner-bypass.
    */
   noForceRowLevelSecurity(): AlterTableBuilder;
+  /** Makes a table that exists a partition; PostgreSQL checks its rows. */
+  attachPartition(name: string, partition: PartitionDef, schema?: string): AlterTableBuilder;
+  /** Takes a partition off; it stays as a table of its own. PostgreSQL only. */
+  detachPartition(name: string, schema?: string): AlterTableBuilder;
   build(): AlterTableNode;
 }
 ````
@@ -2168,6 +2172,10 @@ export declare class CreateTableBuilder {
   }): CreateTableBuilder;
   addCheckConstraint(name: string | undefined, expression: ExpressionNode): CreateTableBuilder;
   addForeignKeyConstraint(name: string | undefined, columns: string[], refTable: string, refColumns: string[], build?: (fk: ForeignKeyBuilder) => ForeignKeyBuilder): CreateTableBuilder;
+  /** `PARTITION BY RANGE (…)`, `LIST` or `HASH`; PostgreSQL only. */
+  partitionBy(by: PartitionBy): CreateTableBuilder;
+  /** Makes the table a partition of `table`, whose columns it takes; PostgreSQL only. */
+  partitionOf(table: string, partition: PartitionDef, schema?: string): CreateTableBuilder;
   asSelect(query: SelectNode): CreateTableBuilder;
   build(): CreateTableNode;
 }
@@ -3536,6 +3544,51 @@ export interface NotifyNode {
    * and backslashes survive verbatim through the SQL literal slot.
    */
   payload?: string;
+}
+````
+
+## PartitionBoundNode
+
+- stability: stable
+- declared in: dist/ast/ddl-nodes.d.mts
+
+````ts
+export type PartitionBoundNode = {
+  type: "default";
+} | {
+  type: "range";
+  from: PartitionBoundValue[];
+  to: PartitionBoundValue[];
+} | {
+  type: "list";
+  values: PartitionBoundValue[];
+} | {
+  type: "hash";
+  modulus: number;
+  remainder: number;
+};
+````
+
+## PartitionBoundValue
+
+- stability: stable
+- declared in: dist/ast/ddl-nodes.d.mts
+
+````ts
+export type PartitionBoundValue = string | number | boolean | null | {
+  readonly value: "MINVALUE" | "MAXVALUE";
+};
+````
+
+## PartitionKeyNode
+
+- stability: stable
+- declared in: dist/ast/ddl-nodes.d.mts
+
+````ts
+export interface PartitionKeyNode {
+  strategy: "range" | "list" | "hash";
+  columns: string[];
 }
 ````
 

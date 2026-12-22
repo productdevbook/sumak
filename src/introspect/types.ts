@@ -1,4 +1,4 @@
-import type { Fts5Options } from "../schema/table.ts"
+import type { Fts5Options, PartitionBy, PartitionDef } from "../schema/table.ts"
 
 /**
  * A column as read from `information_schema` / driver metadata.
@@ -135,6 +135,10 @@ export interface IntrospectedTable {
   readonly withoutRowid?: boolean
   /** SQLite: the table is an FTS5 table; `columns` lacks its `rowid`. */
   readonly fts5?: Fts5Options
+  /** PostgreSQL: the key of a partitioned table. */
+  readonly partitionBy?: PartitionBy
+  /** Its partitions; one in another namespace than the table is `namespace.name`. */
+  readonly partitions?: Readonly<Record<string, PartitionDef>>
 }
 
 export interface IntrospectedEnum {

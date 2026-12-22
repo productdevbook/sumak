@@ -115,7 +115,7 @@ db.selectFrom("users")
     size: length(users.email),
   }))
   .toSQL()
-// SELECT UPPER("name") AS "shout", CONCAT("name", $1, "email", $2) AS "full", SUBSTRING("name", 1, 1) AS "initial", LENGTH("email") AS "size" FROM "users"
+// SELECT UPPER("name") AS "shout", CONCAT("name", $1::text, "email", $2::text) AS "full", SUBSTRING("name", 1, 1) AS "initial", LENGTH("email") AS "size" FROM "users"
 // params: [" <",">"]
 ```
 

@@ -1,7 +1,8 @@
 import type { ColumnRefNode, ExpressionNode, SelectNode } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
-import { UnknownAliasError, UnknownColumnError } from "../errors.ts"
+import { InvalidQueryError, UnknownAliasError, UnknownColumnError } from "../errors.ts"
 import type { Problem } from "../problem.ts"
+import type { Computed, Plain } from "../schema/types.ts"
 import { column } from "./expression.ts"
 import type { Expression } from "./expression.ts"
 import { sharedRows } from "./known-columns.ts"
@@ -15,7 +16,7 @@ export type Merge<A, B> = {
 }
 
 /** Every column of a row as an expression. */
-export type Cols<R> = { readonly [K in keyof R & string]: Expression<R[K]> }
+export type Cols<R> = { readonly [K in keyof R & string]: Expression<Plain<R[K]>> }
 
 /** What a callback receives: each alias in scope, with its columns. */
 export type Tables<S> = { readonly [A in keyof S & string]: Cols<S[A]> }
@@ -72,8 +73,17 @@ export type AmbiguousName<S> =
     : { [K in ColumnNames<S>]: IsUnion<OwnerOf<S, K>> extends true ? K : never }[ColumnNames<S>]
 
 export type TypeOfColumn<S, K extends string> = {
-  [A in keyof S]: K extends keyof S[A] ? S[A][K] : never
+  [A in keyof S]: K extends keyof S[A] ? Plain<S[A][K]> : never
 }[keyof S]
+
+type ColumnKey<K, V> = V extends null ? K : V extends Computed<any> | null ? never : K
+
+/** The columns of a row without its computed fields. */
+export type Stored<R> = [Extract<R[keyof R], Computed<any>>] extends [never]
+  ? R
+  : { [K in keyof R as ColumnKey<K, R[K]>]: R[K] }
+
+export type StoredScope<S> = { [A in keyof S]: Stored<S[A]> }
 
 type UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) extends (
   x: infer I,
@@ -81,8 +91,8 @@ type UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) exten
   ? I
   : never
 
-/** The row `selectAll()` returns: every column of every table in scope. */
-export type AllColumns<S> = Merge<UnionToIntersection<S[keyof S]>, {}>
+/** The row `selectAll()` returns: every column of every table in scope, without computed fields. */
+export type AllColumns<S> = Merge<UnionToIntersection<StoredScope<S>[keyof S]>, {}>
 
 export function tableProxies(sources: readonly ScopeSource[]): unknown {
   const find = (alias: string | symbol) =>
@@ -135,8 +145,13 @@ const PROBED: ReadonlySet<string> = new Set(["then", "toJSON", "$$typeof"])
 /** An alias is written in the code; a program that makes them up gets rows of its own. */
 const MOST_ALIASES = 100
 
-/** The row of a table of the schema is made once for each alias, so its columns are too. */
-function columnsOf(source: ScopeSource): object {
+type Row = Readonly<Record<string, Expression<unknown>>>
+
+/**
+ * Every column and computed field of one source as an expression. The row of a table of the schema
+ * is made once for each alias, so its columns are too.
+ */
+export function columnsOf(source: ScopeSource): Row {
   const shared = sharedRows(source.columns)
   if (shared === undefined) return rowOf(source)
   let row = shared.get(source.alias)
@@ -144,28 +159,54 @@ function columnsOf(source: ScopeSource): object {
     row = rowOf(source)
     if (shared.size < MOST_ALIASES) shared.set(source.alias, row)
   }
-  return row
+  return row as Row
 }
 
-function rowOf(source: ScopeSource): object {
+function rowOf(source: ScopeSource): Row {
   const { alias, columns: known } = source
   const cache = new Map<string, Expression<unknown>>()
-  return new Proxy(Object.create(null) as object, {
+  const row: object = new Proxy(Object.create(null) as object, {
     get(_target, name) {
       if (typeof name === "symbol") return undefined
       let expr = cache.get(name)
       if (expr === undefined) {
-        if (known !== undefined && !known.has(name)) {
-          if (PROBED.has(name)) return undefined
-          throw new UnknownColumnError({ table: alias, column: name, known: known.names() })
+        if (known === undefined || known.has(name)) expr = column(name, alias)
+        else {
+          const fields = known.computed?.find((f) => f.names.includes(name))
+          if (fields !== undefined) expr = fields.field(name, row)
+          else if (PROBED.has(name)) return undefined
+          else {
+            throw new UnknownColumnError({
+              table: alias,
+              column: name,
+              known: [...known.names(), ...computedNames([source])],
+            })
+          }
         }
-        expr = column(name, alias)
         Object.freeze(expr)
         cache.set(name, expr)
       }
       return expr
     },
   })
+  return row as Row
+}
+
+export function computedNames(sources: readonly ScopeSource[]): ReadonlySet<string> {
+  return new Set(sources.flatMap((s) => s.columns?.computed?.flatMap((f) => f.names) ?? []))
+}
+
+/** The expression a bare name stands for when it is a computed field and not a column. */
+export function computedNode(
+  name: string,
+  sources: readonly ScopeSource[],
+): ExpressionNode | undefined {
+  const owners = sources.filter((s) => s.columns?.computed?.some((f) => f.names.includes(name)))
+  if (owners.length === 0) return undefined
+  if (owners.length > 1 || sources.some((s) => s.columns?.has(name))) {
+    throw new InvalidQueryError(`"${name}" is ambiguous: select it with a callback`)
+  }
+  return columnsOf(owners[0]!)[name]!.node
 }
 
 /**

@@ -52,6 +52,18 @@ export const INIT_DRIVERS: Readonly<Record<SQLDialect, Readonly<Record<string, I
       open: "neon(process.env.DATABASE_URL!)",
       packages: ["@neondatabase/serverless"],
     },
+    "aws-data-api": {
+      adapter: "aws-data-api",
+      factory: "dataApiDriver",
+      client: 'import { RDSData } from "@aws-sdk/client-rds-data"',
+      open: `new RDSData({}), {
+        resourceArn: process.env.CLUSTER_ARN!,
+        secretArn: process.env.SECRET_ARN!,
+        database: process.env.DATABASE_NAME!,
+      }`,
+      packages: ["@aws-sdk/client-rds-data"],
+      note: "the driver cannot pin a connection: pass --no-lock to the migrate commands that ask for one",
+    },
     pglite: {
       adapter: "pglite",
       factory: "pgliteDriver",

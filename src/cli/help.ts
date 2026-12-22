@@ -32,7 +32,8 @@ Options of every command:
 
 init:
   --dialect <name>      pg, mysql, sqlite or mssql
-  --driver <name>       pg: pg, postgres, neon-http, pglite, bun-sql; mysql: mysql2, bun-sql;
+  --driver <name>       pg: pg, postgres, neon-http, aws-data-api, pglite, bun-sql;
+                        mysql: mysql2, bun-sql;
                         sqlite: better-sqlite3, node-sqlite, bun-sqlite, libsql, d1;
                         mssql: mssql
   --force               overwrite the two files when they exist
