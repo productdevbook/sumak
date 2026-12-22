@@ -3,9 +3,8 @@ import { join, resolve } from "node:path"
 import { gzipSync } from "node:zlib"
 
 import { build } from "esbuild"
-import type { BuildOptions } from "esbuild"
 
-import { firstLoad, overBudget } from "./budget.ts"
+import { overBudget } from "./budget.ts"
 
 const TOLERANCE = 0.05
 const root = resolve(".")
@@ -37,33 +36,17 @@ export const remove = (id) => db.deleteFrom("users").where(({ users }) => users.
 
 const gzipped = (contents: Uint8Array): number => gzipSync(contents, { level: 9 }).length
 
-const options = (path: string): BuildOptions => ({
-  entryPoints: [path],
-  bundle: true,
-  format: "esm",
-  platform: "neutral",
-  minify: true,
-  logLevel: "error",
-})
-
-async function whole(path: string, platform: "neutral" | "browser"): Promise<Uint8Array> {
-  const result = await build({ ...options(path), platform, write: false })
-  return result.outputFiles[0]!.contents
-}
-
-/** What an application loads before its first query when its bundler splits the code. */
-async function firstChunk(path: string): Promise<number> {
-  const { metafile, outputFiles } = await build({
-    ...options(path),
-    splitting: true,
-    outdir: work,
+async function bundled(path: string, platform: "neutral" | "browser"): Promise<Uint8Array> {
+  const result = await build({
+    entryPoints: [path],
+    bundle: true,
+    format: "esm",
+    platform,
+    minify: true,
     write: false,
-    metafile: true,
+    logLevel: "error",
   })
-  const loaded = new Set(firstLoad(metafile.outputs).map((output) => resolve(root, output)))
-  return outputFiles
-    .filter((output) => loaded.has(output.path))
-    .reduce((sum, output) => sum + gzipped(output.contents), 0)
+  return result.outputFiles[0]!.contents
 }
 
 const sizes: Record<string, number> = {}
@@ -73,17 +56,14 @@ try {
   for (const dialect of ["pg", "mysql", "sqlite", "mssql"]) {
     const path = join(work, `${dialect}.mjs`)
     writeFileSync(path, app(dialect, SELECT))
-    const neutral = await whole(path, "neutral")
-    await whole(path, "browser")
+    const neutral = await bundled(path, "neutral")
+    await bundled(path, "browser")
     sizes[dialect] = gzipped(neutral)
-    sizes[`${dialect} first chunk`] = await firstChunk(path)
-    console.log(
-      `sumak/${dialect}: ${neutral.length} bytes minified, ${sizes[dialect]} gzipped, ${sizes[`${dialect} first chunk`]} in the first chunk`,
-    )
+    console.log(`sumak/${dialect}: ${neutral.length} bytes minified, ${sizes[dialect]} gzipped`)
   }
   const path = join(work, "sql-only.mjs")
   writeFileSync(path, app("pg", SELECT + WRITES))
-  sizes["pg sql only"] = gzipped(await whole(path, "neutral"))
+  sizes["pg sql only"] = gzipped(await bundled(path, "neutral"))
   console.log(`an app that only builds SQL (sumak/pg): ${sizes["pg sql only"]} gzipped`)
 } finally {
   rmSync(work, { recursive: true, force: true })

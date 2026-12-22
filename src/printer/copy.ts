@@ -1,5 +1,17 @@
-import type { ExpressionNode, InsertNode, ParamNode } from "../ast/nodes.ts"
+import type { ExpressionNode, InsertNode } from "../ast/nodes.ts"
+import { InternalError } from "../errors.ts"
+import { quoteIdentifier } from "../utils/identifier.ts"
 import type { Printer } from "./types.ts"
+
+/** `COPY … FROM STDIN` for the table and the columns of `node`, in the text format. */
+export function printCopy(node: InsertNode): string {
+  const { catalog, schema, name } = node.table
+  const table = [catalog, schema, name]
+    .filter((part) => part !== undefined)
+    .map((part) => quoteIdentifier(part, "pg"))
+  const columns = node.columns.map((column) => quoteIdentifier(column, "pg"))
+  return `COPY ${table.join(".")} (${columns.join(", ")}) FROM STDIN`
+}
 
 const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"))
 
@@ -48,8 +60,8 @@ export function printCopyRows(node: InsertNode, printer: Printer): string {
   for (const row of node.values) {
     const fields = row.map((cell, i) => {
       if (cell.type === "literal") return copyField(cell.value)
-      const { value, codec, column } = cell as ParamNode
-      return copyField(printer.coerceParam(value, i + 1, codec, column))
+      if (cell.type !== "param") throw new InternalError("a COPY row holds an expression")
+      return copyField(printer.coerceParam(cell.value, i + 1, cell.codec, cell.column))
     })
     out += `${fields.join("\t")}\n`
   }
