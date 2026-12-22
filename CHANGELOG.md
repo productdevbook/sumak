@@ -2,6 +2,12 @@
 
 Written by `scripts/changelog.ts` from the commits of each release. The code to change for a breaking change is in [MIGRATION.md](MIGRATION.md).
 
+## 1.0.0-rc.2 (2026-12-22)
+
+### Breaking
+
+- sumak needs Node 24 ([#324](https://github.com/productdevbook/sumak/pull/324)). Migrate: [Node 24](MIGRATION.md#node-24)
+
 ## 1.0.0-rc.1 (2026-12-22)
 
 Tagged, and not published to npm.
