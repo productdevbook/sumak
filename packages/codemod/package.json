@@ -1,6 +1,6 @@
 {
   "name": "sumak-codemod",
-  "version": "1.0.0",
+  "version": "1.0.0-rc.1",
   "description": "Rewrites a project from sumak 0.3 to 1.0.",
   "keywords": [
     "codemod",

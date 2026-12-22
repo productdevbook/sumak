@@ -2,6 +2,18 @@
 
 Written by `scripts/changelog.ts` from the commits of each release. The code to change for a breaking change is in [MIGRATION.md](MIGRATION.md).
 
+## 1.0.0-rc.1 (2026-12-22)
+
+### Breaking
+
+- the result of every function, operator and CASE has the type it says ([#316](https://github.com/productdevbook/sumak/pull/316)). Migrate: [Computed values have their type](MIGRATION.md#computed-values-have-their-type), [sum() and avg() follow their column](MIGRATION.md#sum-and-avg-follow-their-column), [Values next to a computed column](MIGRATION.md#values-next-to-a-computed-column)
+- errors hold no parameter value, refused statements name what works, and MariaDB sequences ([#323](https://github.com/productdevbook/sumak/pull/323)). Migrate: [Values on errors](MIGRATION.md#values-on-errors), [Error messages](MIGRATION.md#error-messages), [The operation of db.copyInto()](MIGRATION.md#the-operation-of-dbcopyinto), [Names a database refuses](MIGRATION.md#names-a-database-refuses), [Messages of a refused call](MIGRATION.md#messages-of-a-refused-call)
+
+### Features
+
+- a playground page that prints the SQL of a query per dialect ([#320](https://github.com/productdevbook/sumak/pull/320))
+- sumak-codemod rewrites a project from 0.3 to 1.0 ([#318](https://github.com/productdevbook/sumak/pull/318))
+
 ## 0.9.0 (2026-12-22)
 
 ### Breaking
