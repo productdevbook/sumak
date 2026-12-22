@@ -250,7 +250,7 @@ function push<T>(chain: Chain<T> | undefined, head: T): Chain<T> {
 function toArray<T>(chain: Chain<T> | undefined): T[] {
   const out: T[] = []
   if (chain === undefined) return out
-  for (let c = chain; c !== undefined; c = c.tail) out.push(c.head)
+  for (let c: Chain<T> | undefined = chain; c !== undefined; c = c.tail) out.push(c.head)
   return out.reverse()
 }
 
