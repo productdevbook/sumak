@@ -4,6 +4,7 @@ import { quoteStringLiteral } from "../utils/security.ts"
 import { buildConstraints } from "./keys.ts"
 import type { KeyedForeignKey } from "./keys.ts"
 import { ownType } from "./own-type.ts"
+import { stripOuterParens } from "./parens.ts"
 import type {
   IntrospectedColumn,
   IntrospectedIndex,
@@ -196,7 +197,7 @@ export async function introspectMysql(
       if (!checksByTable.has(r.table_name)) checksByTable.set(r.table_name, [])
       checksByTable.get(r.table_name)!.push({
         name: r.constraint_name,
-        expression: stripOuterParens(catalogText(r.check_clause)),
+        expression: unwrapped(catalogText(r.check_clause)),
       })
     }
   } catch {
@@ -240,7 +241,7 @@ export async function introspectMysql(
         ...(r.sub_part === null || r.sub_part === undefined ? {} : { prefix: Number(r.sub_part) }),
       }
       if (r.expression !== null && r.expression !== undefined && !r.column_name) {
-        return { expression: stripOuterParens(catalogText(r.expression)), ...options }
+        return { expression: unwrapped(catalogText(r.expression)), ...options }
       }
       return Object.keys(options).length === 0
         ? r.column_name!
@@ -300,7 +301,7 @@ export async function introspectMysql(
       ...(generated
         ? {
             generated: {
-              expression: stripOuterParens(catalogText(generated)),
+              expression: unwrapped(catalogText(generated)),
               stored: /\b(?:stored|persistent)\b/i.test(extra),
             },
           }
@@ -378,7 +379,7 @@ function defaultOf(
   })
   const expression = (text: string): ReturnType<typeof literal> => {
     if (NOW.test(text)) return { defaultExpression: text, defaultSql: text }
-    const body = `(${stripOuterParens(text)})`
+    const body = `(${unwrapped(text)})`
     return { defaultExpression: body, defaultSql: body }
   }
   if (!mariadb) {
@@ -391,25 +392,8 @@ function defaultOf(
   return /^-?\d+(?:\.\d+)?$/.test(raw) ? literal(raw) : expression(raw)
 }
 
-/**
- * MySQL's `check_clause` is already the body expression — but some
- * servers wrap it in outer parens. Peel one balanced layer if present
- * so it matches what a schema author would have typed.
- */
-function stripOuterParens(expr: string): string {
-  const e = expr.trim()
-  if (!e.startsWith("(") || !e.endsWith(")")) return e
-  let depth = 0
-  for (let i = 0; i < e.length; i++) {
-    const c = e[i]!
-    if (c === "(") depth++
-    else if (c === ")") {
-      depth--
-      if (depth === 0 && i !== e.length - 1) return e
-    }
-  }
-  return e.slice(1, -1).trim()
-}
+/** MySQL hands out an expression with or without one pair of parentheses around it. */
+const unwrapped = (expr: string): string => stripOuterParens(expr, 1)
 
 type MysqlColumnType = Pick<
   IntrospectedColumn,

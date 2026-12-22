@@ -14,7 +14,7 @@ import type {
   ValuesClauseNode,
 } from "../ast/nodes.ts"
 import { outputName } from "../ast/output-name.ts"
-import { ASTWalker } from "../ast/walker.ts"
+import { CteWalker } from "../ast/walker.ts"
 import { InvalidQueryError } from "../errors.ts"
 import type { NameMap, TableNames } from "../schema/name-map.ts"
 import {
@@ -82,19 +82,17 @@ function columnNamed(items: readonly ExpressionNode[], name: string): ColumnRefN
 
 const STAR: ExpressionNode = Object.freeze({ type: "star" })
 
-class Mapper extends ASTWalker {
+class Mapper extends CteWalker<Ctes> {
   readonly #tables: NameMap["tables"]
   #scopes: Scope[] = []
   #aliases: Outputs[] = []
-  #ctes: Ctes = new Map()
-  readonly #visible = new WeakMap<CTENode, Ctes>()
   readonly #setOrder = new WeakSet<OrderByNode>()
   readonly #ownOrder = new WeakMap<OrderByNode, readonly ExpressionNode[]>()
   #outputName = false
   #outputColumn: ColumnRefNode | undefined
 
   constructor(names: NameMap, self?: string) {
-    super()
+    super(new Map())
     this.#tables = names.tables
     const own = self === undefined ? undefined : names.tables[self]
     if (self !== undefined && own !== undefined) {
@@ -141,7 +139,7 @@ class Mapper extends ASTWalker {
       const before: Ctes = cte.recursive
         ? new Map([...visible, [cte.name, new Set<string>()]])
         : visible
-      this.#visible.set(cte, before)
+      this.visible.set(cte, before)
       visible = new Map([
         ...visible,
         [cte.name, new Set([...this.#outputsOf(cte.query, before), ...addedColumns(cte)])],
@@ -248,9 +246,9 @@ class Mapper extends ASTWalker {
     refs: readonly Ref[],
     run: (scope: Scope, ctes: Ctes) => N,
   ): N {
-    const outer = this.#ctes
+    const outer = this.ctes
     const ctes = this.#ctesOf(node, outer)
-    this.#ctes = ctes
+    this.ctes = ctes
     try {
       const scope = scopeOf(
         refs,
@@ -262,17 +260,7 @@ class Mapper extends ASTWalker {
       )
       return run(scope, ctes)
     } finally {
-      this.#ctes = outer
-    }
-  }
-
-  override visitCTE(cte: CTENode): CTENode {
-    const outer = this.#ctes
-    this.#ctes = this.#visible.get(cte) ?? outer
-    try {
-      return super.visitCTE(cte)
-    } finally {
-      this.#ctes = outer
+      this.ctes = outer
     }
   }
 

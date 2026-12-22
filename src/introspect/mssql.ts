@@ -4,6 +4,7 @@ import { buildConstraints } from "./keys.ts"
 import type { KeyedForeignKey } from "./keys.ts"
 import { ownType } from "./own-type.ts"
 import type { ReadType } from "./own-type.ts"
+import { stripOuterParens } from "./parens.ts"
 import type {
   IntrospectedColumn,
   IntrospectedIndex,
@@ -124,9 +125,7 @@ export async function introspectMssql(
   const checksByTable = new Map<string, Array<{ name: string; expression: string }>>()
   for (const r of checkRows) {
     if (!checksByTable.has(r.table_name)) checksByTable.set(r.table_name, [])
-    checksByTable
-      .get(r.table_name)!
-      .push({ name: r.constraint_name, expression: stripOuterParens(r.def) })
+    checksByTable.get(r.table_name)!.push({ name: r.constraint_name, expression: unwrapped(r.def) })
   }
 
   // FK columns — grouped by (parent table, constraint name) so composite
@@ -228,7 +227,7 @@ export async function introspectMssql(
         g.undeclarable = `it is a ${r.type_desc} index`
       }
       if (r.has_filter && r.filter_definition) {
-        g.where = stripOuterParens(r.filter_definition)
+        g.where = unwrapped(r.filter_definition)
       }
       byName.set(r.index_name, g)
     }
@@ -264,7 +263,7 @@ export async function introspectMssql(
       ...(row.computed
         ? {
             generated: {
-              expression: stripOuterParens(row.computed),
+              expression: unwrapped(row.computed),
               stored: Boolean(row.is_persisted),
             },
           }
@@ -311,33 +310,8 @@ type MutableIndex = { -readonly [K in keyof IntrospectedIndex]: IntrospectedInde
   include?: string[]
 }
 
-/**
- * MSSQL's CHECK / filter definitions come back wrapped in parens
- * (often doubled): `((price > 0))`. Strip one balanced outer layer so
- * the expression matches what a schema author would have typed.
- */
-function stripOuterParens(expr: string): string {
-  let e = expr.trim()
-  for (let i = 0; i < 2; i++) {
-    if (!e.startsWith("(") || !e.endsWith(")")) return e
-    let depth = 0
-    let balanced = true
-    for (let j = 0; j < e.length; j++) {
-      const c = e[j]!
-      if (c === "(") depth++
-      else if (c === ")") {
-        depth--
-        if (depth === 0 && j !== e.length - 1) {
-          balanced = false
-          break
-        }
-      }
-    }
-    if (!balanced) return e
-    e = e.slice(1, -1).trim()
-  }
-  return e
-}
+/** SQL Server wraps a CHECK, a filter and a computed column in parentheses, often in two pairs. */
+const unwrapped = (expr: string): string => stripOuterParens(expr, 2)
 
 /** An IDENTITY(1,1) on int or bigint is a `serial()`; any other seed, increment or width is an identity column. */
 function identityOf(

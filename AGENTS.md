@@ -70,8 +70,8 @@ src/drivers/
   pg-named.ts pg-read.ts pg-stream.ts pg-text.ts pg.ts pglite.ts postgres-js.ts ready.ts
   sqlite-values.ts sqlite.ts
 src/introspect/
-  filter.ts generate.ts index.ts keys.ts mssql.ts mysql.ts own-type.ts pg-namespaces.ts
-  pg-objects.ts pg-roles.ts pg.ts sqlite-sql.ts sqlite.ts types.ts
+  filter.ts generate.ts index.ts keys.ts mssql.ts mysql.ts own-type.ts parens.ts pg-namespaces.ts
+  pg-objects.ts pg-roles.ts pg-sequences.ts pg.ts sqlite-sql.ts sqlite.ts types.ts
 src/migrate/
   data-checks.ts db.ts diff.ts file-errors.ts file-rebuild.ts files.ts history-table.ts history.ts
   lift-keys.ts lint.ts live-differences.ts live-mssql.ts live-mysql.ts live-pg.ts live-shared.ts

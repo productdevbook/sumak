@@ -497,29 +497,7 @@ export class MssqlPrinter extends BasePrinter {
       )
     }
 
-    if (node.columns.length === 0) {
-      parts.push("*")
-    } else {
-      parts.push(node.columns.map((c) => this.printOutput(c)).join(", "))
-    }
-
-    if (node.from) parts.push(this.line("FROM"), this.printSource(node.from))
-
-    for (const join of node.joins) {
-      parts.push(this.line(this.printJoin(join)))
-    }
-
-    if (node.where) {
-      parts.push(this.line("WHERE"), this.printPredicate(node.where))
-    }
-
-    if (node.groupBy.length > 0) {
-      parts.push(this.line("GROUP BY"), this.printGroupBy(node.groupBy))
-    }
-
-    if (node.having) {
-      parts.push(this.line("HAVING"), this.printPredicate(node.having))
-    }
+    this.pushSelectBody(node, parts)
 
     // MSSQL: UNION / INTERSECT / EXCEPT come between HAVING and ORDER BY —
     // the outer query's ORDER BY + OFFSET/FETCH apply to the combined

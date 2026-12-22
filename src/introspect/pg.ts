@@ -6,6 +6,7 @@ import { isDefaultName, ownType } from "./own-type.ts"
 import type { ReadType } from "./own-type.ts"
 import { introspectPgObjects, notExtensionOwned } from "./pg-objects.ts"
 import { readGrantRows, readRoleRows, TABLE_PRIVILEGES } from "./pg-roles.ts"
+import { sequenceRows } from "./pg-sequences.ts"
 import type {
   IntrospectedColumn,
   IntrospectedConstraints,
@@ -131,30 +132,13 @@ async function readSequences(
   driver: Driver,
   namespaces: readonly string[],
 ): Promise<IntrospectedSequence[]> {
-  const rows = (await driver.query(
-    `SELECT n.nspname AS ns, c.relname AS name, format_type(sq.seqtypid, NULL) AS type,
-            sq.seqstart::text AS start, sq.seqincrement::text AS inc, sq.seqmin::text AS min,
-            sq.seqmax::text AS max, sq.seqcache::text AS cache, sq.seqcycle AS cycle
-       FROM pg_class c
-       JOIN pg_namespace n ON n.oid = c.relnamespace
-       JOIN pg_sequence sq ON sq.seqrelid = c.oid
-      WHERE c.relkind = 'S' AND n.nspname IN (${namespaces.map((_, i) => `$${i + 1}`).join(", ")})
-        AND NOT EXISTS (SELECT 1 FROM pg_depend d
+  const rows = await sequenceRows(
+    driver,
+    namespaces,
+    `NOT EXISTS (SELECT 1 FROM pg_depend d
                          WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
-                           AND d.refclassid = 'pg_class'::regclass AND d.deptype IN ('a', 'i', 'e'))
-      ORDER BY n.nspname, c.relname`,
-    [...namespaces],
-  )) as unknown as {
-    ns: string
-    name: string
-    type: IntrospectedSequence["dataType"]
-    start: string
-    inc: string
-    min: string
-    max: string
-    cache: string
-    cycle: boolean
-  }[]
+                           AND d.refclassid = 'pg_class'::regclass AND d.deptype IN ('a', 'i', 'e'))`,
+  )
   return rows.map((r) => ({
     name: r.name,
     ...(r.ns === namespaces[0] ? {} : { schema: r.ns }),
