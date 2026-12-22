@@ -337,7 +337,9 @@ class Annotate extends ASTWalker {
         : Object.freeze({ ...value, elements })
     }
     const operand = this.#stored(value, against)
-    if (operand.type !== "param" || operand.value === null) return operand
+    if (operand.type !== "param") return operand
+    const empty = operand.value === null
+    if (empty && !this.#typed) return operand
     if (operand.codec !== undefined && !this.#typed) return operand
     if ("type" in against && against.type === "collate") {
       return this.#annotated(operand, against.expr)
@@ -345,9 +347,12 @@ class Annotate extends ASTWalker {
     if ("type" in against && against.type !== "column_ref") return operand
     const found = this.#columnOf(against as Pick<ColumnRefNode, "column" | "table">)
     if (found === undefined) return operand
-    const codec = operand.codec === undefined && found.codec !== jsonCodec ? found.codec : undefined
-    const paramType =
+    const type =
       this.#typed && operand.paramType === undefined ? paramTypeOf(found.dataType) : undefined
+    // SQL Server converts an untyped NULL to every type but varbinary.
+    const paramType = empty && type?.kind !== "varbinary" ? undefined : type
+    const codec =
+      !empty && operand.codec === undefined && found.codec !== jsonCodec ? found.codec : undefined
     if (codec === undefined && paramType === undefined) return operand
     return Object.freeze({
       ...operand,

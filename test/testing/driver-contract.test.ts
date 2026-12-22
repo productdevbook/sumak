@@ -8,7 +8,7 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { Driver, DriverCapabilities, ExecuteResult } from "../../src/driver/types.ts"
 import { withSignal } from "../../src/driver/types.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
-import { UnsupportedDriverFeatureError } from "../../src/errors.ts"
+import { InvalidParameterError, UnsupportedDriverFeatureError } from "../../src/errors.ts"
 import { driverContract } from "../../src/testing.ts"
 import type { DriverContractCase, DriverContractTarget } from "../../src/testing.ts"
 import { mockCapabilities } from "../helpers/driver.ts"
@@ -243,6 +243,32 @@ describe("what a case does", () => {
       },
     }))
     await run(cases, "tx.options")
+  })
+})
+
+describe('a driver whose integers are "safe"', () => {
+  const safe = { integers: "safe" } as const
+
+  it("passes when it refuses a bigint past 2^53", async () => {
+    const { cases } = contract(
+      (driver) => ({
+        ...driver,
+        async execute(sql, params, options) {
+          const at = params.findIndex(
+            (value) => typeof value === "bigint" && !Number.isSafeInteger(Number(value)),
+          )
+          if (at < 0) return driver.execute(sql, params, options)
+          throw new InvalidParameterError({ position: at + 1, message: "past 2^53" })
+        },
+      }),
+      safe,
+    )
+    await run(cases, "params.roundtrip")
+  })
+
+  it("fails when it sends one", async () => {
+    const { cases } = contract(undefined, safe)
+    await expect(run(cases, "params.roundtrip")).rejects.toThrow(/a bigint past 2\^53/)
   })
 })
 

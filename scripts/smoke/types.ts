@@ -5,6 +5,8 @@ import * as ddl from "sumak/ddl"
 import * as betterSqlite3 from "sumak/drivers/better-sqlite3"
 import * as bunSql from "sumak/drivers/bun-sql"
 import * as bunSqlite from "sumak/drivers/bun-sqlite"
+import * as d1 from "sumak/drivers/d1"
+import * as libsql from "sumak/drivers/libsql"
 import * as mssqlDriver from "sumak/drivers/mssql"
 import * as mysql2 from "sumak/drivers/mysql2"
 import * as neonHttp from "sumak/drivers/neon-http"
@@ -26,6 +28,8 @@ export const entries = [
   cli,
   ddl,
   betterSqlite3,
+  d1,
+  libsql,
   mssqlDriver,
   mysql2,
   bunSql,

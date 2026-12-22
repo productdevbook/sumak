@@ -1,4 +1,4 @@
-// sumak/testing: the checks a driver has to pass, for sumak's own adapters and for yours.
+// sumak/testing: databases for your tests, and the checks a driver has to pass.
 import type { Dialect } from "./dialect/types.ts"
 import type { Driver, DriverCapabilities } from "./driver/types.ts"
 import { within } from "./testing/assert.ts"
@@ -6,6 +6,9 @@ import { ANSWER_MS, assertAnswers, contractCases } from "./testing/cases.ts"
 import type { CaseContext, ContractCase } from "./testing/cases.ts"
 import { countCalls } from "./testing/counting.ts"
 import { createTables, dropTables, openDatabase } from "./testing/database.ts"
+
+export { testDb, testTransaction } from "./testing/test-db.ts"
+export type { TestTransaction } from "./testing/test-db.ts"
 
 /**
  * The driver {@link driverContract} checks. The database of `make()` must be one the cases can

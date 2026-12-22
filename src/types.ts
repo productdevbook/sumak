@@ -10,6 +10,7 @@ export type ParamType =
   | { readonly kind: "datetime2" }
   | { readonly kind: "bigint" }
   | { readonly kind: "decimal"; readonly precision: number; readonly scale: number }
+  | { readonly kind: "varbinary" }
 
 export interface CompiledQuery {
   sql: string

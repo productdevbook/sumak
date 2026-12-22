@@ -31,6 +31,8 @@ export interface ResultPlan {
   /** A column decodes to a `bigint`: a driver that can read integers exactly should. */
   readonly bigint: boolean
   readonly nested: readonly NestedPlan[]
+  /** The outputs that are a json column of the schema; MariaDB sends their values as text. */
+  readonly json?: readonly string[]
   /**
    * The outputs that hold a JSON aggregate the server may have cut (MariaDB). The rows carry
    * `sumak_packet`, the size it cuts at.
@@ -187,9 +189,18 @@ export function buildResultPlan(
     if (decode !== undefined) columns.push({ key, decode })
   }
   const nested = nestedPlans(outputs)
-  return guarded
-    ? { columns, bigint, nested, aggregates: cut("json"), texts: cut("text") }
-    : { columns, bigint, nested }
+  const json = mariadb
+    ? [...outputs]
+        .filter(([, t]) => t.codec === jsonCodec && !t.nested && t.aggregate === undefined)
+        .map(([key]) => key)
+    : []
+  return {
+    columns,
+    bigint,
+    nested,
+    ...(json.length === 0 ? {} : { json }),
+    ...(guarded ? { aggregates: cut("json"), texts: cut("text") } : {}),
+  }
 }
 
 function decodeRow(columns: readonly PlannedColumn[], row: Row): void {

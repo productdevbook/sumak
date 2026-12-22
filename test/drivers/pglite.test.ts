@@ -1,5 +1,5 @@
 import type { PGlite } from "@electric-sql/pglite"
-import { beforeEach, describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { pgliteDriver } from "../../src/drivers/pglite.ts"
@@ -177,9 +177,10 @@ describe("pgliteDriver on PGlite", () => {
     },
   })
   let pg: PGlite
-  beforeEach(async () => {
+  beforeAll(async () => {
     pg = await sharedPglite()
     await pg.exec("CREATE TABLE days (id int PRIMARY KEY, day date, at timestamp, list date[])")
+    await pg.exec("CREATE TABLE users (id int PRIMARY KEY, name text NOT NULL)")
   })
 
   it("reads dates as they are stored, inside a transaction too", async () => {
@@ -198,7 +199,6 @@ describe("pgliteDriver on PGlite", () => {
 
   it("a call outside the transaction waits for it", async () => {
     const db = open(pg)
-    await pg.exec("CREATE TABLE users (id int PRIMARY KEY, name text NOT NULL)")
     const order: string[] = []
     const inside = db.transaction(async (trx) => {
       await trx.insertInto("users").values({ id: 1, name: "Ada" }).exec()

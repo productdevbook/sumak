@@ -98,6 +98,20 @@ describe("mysql2Driver", () => {
     expect(r).toEqual({ affected: 2 })
   })
 
+  it("sends bytes as a Buffer: mysql2 3.16 spreads a plain Uint8Array over the list", async () => {
+    const pool = mockPool({})
+    const driver = mysql2Driver(pool)
+    const bytes = new Uint8Array([9, 1, 2]).subarray(1)
+    await driver.execute("INSERT INTO files VALUES (?, ?)", [1, bytes])
+    await driver.query("SELECT * FROM files WHERE raw = ?", [bytes])
+    const sent = pool.log.flatMap((q) => q.params).filter((value) => value !== 1) as Uint8Array[]
+    expect(sent.map((value) => value.constructor.name)).toEqual(["Buffer", "Buffer"])
+    expect(sent.map((value) => [...value])).toEqual([
+      [1, 2],
+      [1, 2],
+    ])
+  })
+
   it("transaction — START TRANSACTION / COMMIT on one connection, which is released", async () => {
     const pool = mockPool({ rowsByPrefix: { SELECT: [{ ok: 1 }] } })
     const result = await mysql2Driver(pool).transaction!(async (tx) => {

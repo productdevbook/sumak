@@ -5,7 +5,15 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { placeholder } from "../../src/index.ts"
-import { bigint, numeric, serial, text, timestamp, varchar } from "../../src/schema/column.ts"
+import {
+  bigint,
+  bytea,
+  numeric,
+  serial,
+  text,
+  timestamp,
+  varchar,
+} from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
@@ -19,6 +27,7 @@ const schema = defineSchema({
       price: numeric(10, 2),
       wide: numeric(20, 2),
       body: text(),
+      raw: bytea(),
     },
   },
 })
@@ -87,6 +96,15 @@ describe("paramTypes on SQL Server", () => {
       .where(({ items }) => items.id.eq(1))
       .toSQL()
     expect(update.paramTypes).toEqual([{ kind: "varchar", length: 40 }, undefined])
+  })
+
+  it("types a NULL only for a varbinary column", () => {
+    const empty = { name: null, at: null, raw: null }
+    const varbinary = [undefined, undefined, { kind: "varbinary" }]
+    expect(db.insertInto("items").values(empty).toSQL().paramTypes).toEqual(varbinary)
+    const update = db.update("items").set(empty).allRows().toSQL()
+    expect(update.params).toEqual([null, null, null])
+    expect(update.paramTypes).toEqual(varbinary)
   })
 
   it("types an assignment next to a source with the same column", () => {

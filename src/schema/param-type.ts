@@ -3,6 +3,8 @@ import type { ParamType } from "../types.ts"
 const SIZED = /^(varchar|char)\((\d+)\)$/
 const EXACT = /^(?:numeric|decimal)\((\d+)(?:\s*,\s*(\d+))?\)$/
 
+const BINARY = /^(?:bytea|(?:var)?binary(?:\(.+\))?)$/
+
 const MAX_NATIONAL = 4000
 const MAX_EXACT_DIGITS = 15
 
@@ -28,6 +30,7 @@ export function paramTypeOf(dataType: string): ParamType | undefined {
     if (precision < 1 || precision > MAX_EXACT_DIGITS) return undefined
     return { kind: "decimal", precision, scale: exact[2] === undefined ? 0 : Number(exact[2]) }
   }
+  if (BINARY.test(type)) return { kind: "varbinary" }
   switch (type) {
     case "timestamp":
       return { kind: "datetime2" }

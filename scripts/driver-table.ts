@@ -64,6 +64,19 @@ export const DRIVERS: readonly DriverRow[] = [
     packages: [],
     runtime: "`bun:sqlite`, Bun 1.3 or newer",
   },
+  {
+    entry: "d1",
+    factory: "d1Driver",
+    database: "Cloudflare D1",
+    packages: [],
+    runtime: "a D1 binding of a Cloudflare Worker",
+  },
+  {
+    entry: "libsql",
+    factory: "libsqlDriver",
+    database: "libSQL, Turso",
+    packages: ["@libsql/client"],
+  },
   { entry: "mssql", factory: "mssqlDriver", database: "SQL Server", packages: ["mssql"] },
 ]
 

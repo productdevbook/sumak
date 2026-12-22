@@ -332,11 +332,15 @@ async function beginCommit<T>(run: Run<T>, driver: Driver, parent?: Scope): Prom
   return value
 }
 
+const canBegin = (driver: Driver): driver is Driver & Required<Pick<Driver, "transaction">> =>
+  driver.transaction !== undefined
+
 /** The transaction through `driver.transaction()`, which sends BEGIN, COMMIT and ROLLBACK itself. */
 async function throughDriver<T>(
   run: Run<T>,
   driver: Driver & Required<Pick<Driver, "transaction">>,
   given: RunOptions,
+  parent?: Scope,
 ): Promise<T> {
   const { dialect, options, limit, timeoutMs } = run
   let scope: Scope | undefined
@@ -345,7 +349,7 @@ async function throughDriver<T>(
   try {
     return await driver.transaction(
       async (conn) => {
-        const started = inside(run, conn)
+        const started = inside(run, conn, parent)
         scope = started.scope
         try {
           return await started.done
@@ -434,11 +438,16 @@ export async function runTransaction<T>(args: {
       },
       outcome,
     }
-    if (pin) return pin.hold(() => beginCommit(run, pin.driver, pin))
+    if (pin) {
+      const conn = pin.driver
+      return pin.hold(() =>
+        conn !== root && canBegin(conn)
+          ? throughDriver(run, conn, args.options, pin)
+          : beginCommit(run, conn, pin),
+      )
+    }
     return withDriverLock(driver, limit.signal, () =>
-      driver.transaction
-        ? throughDriver(run, driver as Driver & Required<Pick<Driver, "transaction">>, args.options)
-        : beginCommit(run, driver),
+      canBegin(driver) ? throughDriver(run, driver, args.options) : beginCommit(run, driver),
     )
   }
   const once = async (attempt: number): Promise<T> => {

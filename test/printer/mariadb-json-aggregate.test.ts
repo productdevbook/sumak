@@ -245,7 +245,7 @@ describe("the rows of a guarded statement", () => {
   })
 })
 
-describe("mysql2Driver with hints.jsonText", () => {
+describe("mysql2Driver with hints for JSON", () => {
   it("asks for JSON as text and parses the columns that are not listed", async () => {
     const sent: Mysql2QueryOptions[] = []
     const client = {
@@ -269,6 +269,33 @@ describe("mysql2Driver with hints.jsonText", () => {
     ])
     await driver.query("SELECT 1", [])
     expect(sent.map((o) => o.jsonStrings)).toEqual([true, undefined])
+  })
+
+  it("parses a json column of MariaDB that mysql2 did not see as JSON, and no other", async () => {
+    const answer = (row: Row, extendedFormat?: string) =>
+      sumak({
+        dialect: mysqlDialect({ flavor: "mariadb" }),
+        schema,
+        driver: mysql2Driver({
+          query: async () => [
+            [{ ...row }],
+            [
+              { name: "name", columnType: 252 },
+              { name: "meta", columnType: 252, extendedFormat },
+            ],
+          ],
+        }),
+      })
+        .selectFrom("users")
+        .select("name", "meta")
+        .one()
+    expect(await answer({ name: "[3]", meta: '{"n":[1]}' })).toEqual({
+      name: "[3]",
+      meta: { n: [1] },
+    })
+    expect(await answer({ name: "a", meta: null })).toEqual({ name: "a", meta: null })
+    // mysql2 parsed this one: the value is the JSON string "5".
+    expect(await answer({ name: "a", meta: "5" }, "json")).toEqual({ name: "a", meta: "5" })
   })
 })
 

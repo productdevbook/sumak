@@ -18,6 +18,7 @@ import type {
 import { abortError, withSignal } from "../driver/types.ts"
 import { InvalidConfigError } from "../errors.ts"
 import type { ParamType } from "../types.ts"
+import { bufferOf } from "./buffer.ts"
 import { lend } from "./lend.ts"
 import { readRequest } from "./mssql-stream.ts"
 
@@ -38,6 +39,8 @@ export interface MssqlRequest {
   input(name: string, value: unknown): MssqlRequest
   /** The form that names the parameter's SQL Server type: `input("p0", sql.VarChar(40), value)`. */
   input(name: string, type: unknown, value: unknown): MssqlRequest
+  /** What `input()` was given, by name. */
+  readonly parameters?: Record<string, { value: unknown }>
   /**
    * `mssql`'s real `.query<T>(sql)` takes a generic to annotate the
    * row type; sumak doesn't need it and declares the erased form so a
@@ -146,14 +149,7 @@ const isAscii = (text: string): boolean => {
   return true
 }
 
-const bufferOf = (bytes: Uint8Array): Uint8Array => {
-  const node = (
-    globalThis as {
-      Buffer?: { from(buffer: ArrayBufferLike, offset: number, length: number): Uint8Array }
-    }
-  ).Buffer
-  return node === undefined ? bytes : node.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-}
+const NO_BYTES = new Uint8Array(0)
 
 const ISOLATION_LEVEL: Record<NonNullable<TransactionOptions["isolation"]>, number> = {
   "READ UNCOMMITTED": 1,
@@ -221,6 +217,8 @@ export function mssqlDriver(pool: MssqlPool, options: MssqlDriverOptions = {}): 
         if (typeof value !== "string" && typeof value !== "number") return undefined
         if (!fits(String(value), type.precision, type.scale)) return undefined
         return [types.Decimal(type.precision, type.scale), value]
+      case "varbinary":
+        return undefined
     }
   }
 
@@ -242,8 +240,13 @@ export function mssqlDriver(pool: MssqlPool, options: MssqlDriverOptions = {}): 
         request.input(`p${i}`, types.DateTime2, value)
         continue
       }
+      // An untyped NULL is an nvarchar, which SQL Server does not convert to varbinary.
+      const noBytes = value === null && type?.kind === "varbinary"
+      if (noBytes) value = NO_BYTES
       if (value instanceof Uint8Array) value = bufferOf(value)
       request.input(`p${i}`, value)
+      const bound = noBytes ? request.parameters?.[`p${i}`] : undefined
+      if (bound) bound.value = null
     }
     return request
   }

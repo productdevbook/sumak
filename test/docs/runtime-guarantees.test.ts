@@ -7,6 +7,8 @@ import type { Driver } from "../../src/driver/types.ts"
 import { betterSqlite3Driver } from "../../src/drivers/better-sqlite3.ts"
 import { bunSqlDriver } from "../../src/drivers/bun-sql.ts"
 import { bunSqliteDriver } from "../../src/drivers/bun-sqlite.ts"
+import { d1Driver } from "../../src/drivers/d1.ts"
+import { libsqlDriver } from "../../src/drivers/libsql.ts"
 import { mssqlDriver } from "../../src/drivers/mssql.ts"
 import { mysql2Driver } from "../../src/drivers/mysql2.ts"
 import { neonHttpDriver } from "../../src/drivers/neon-http.ts"
@@ -54,6 +56,8 @@ const made: [name: string, how: string, driver: Driver][] = [
     "a client of MySQL or MariaDB",
     bunSqlDriver({ options: { adapter: "mysql" } } as never),
   ],
+  ["d1Driver", "a binding", d1Driver({} as never)],
+  ["libsqlDriver", "a client", libsqlDriver({} as never)],
 ]
 
 interface Table {
