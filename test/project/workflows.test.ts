@@ -224,7 +224,7 @@ describe("CI", () => {
   it("covers each supported runtime at its oldest and newest version", () => {
     const found = cells("smoke").map((cell) => [cell.cell, cell.version].filter(Boolean).join(" "))
     expect(found).toEqual([
-      "node 22.12",
+      "node 24.0.0",
       "node 24",
       "node 26",
       "bun 1.3.0",
@@ -238,6 +238,19 @@ describe("CI", () => {
     ])
   })
 
+  it("starts at the oldest Node of package.json", () => {
+    const { engines } = JSON.parse(readFileSync("package.json", "utf8")) as {
+      engines: { node: string }
+    }
+    const oldest = `${engines.node.replace(">=", "")}.0.0`
+    expect(cells("smoke")[0]).toEqual({ cell: "node", version: oldest })
+    expect(cells("drivers").map((cell) => cell.node)).toEqual([oldest, "24"])
+    const node = steps(ci.jobs["cli-installs"]!).find((s) =>
+      s.uses?.startsWith("actions/setup-node@"),
+    )
+    expect(node!.with?.["node-version"]).toBe(oldest)
+  })
+
   it("runs the CLI on each system, and as each package manager installs it", () => {
     expect(matrix("cli").os).toEqual(["windows-latest", "macos-latest"])
     const script = commands(ci.jobs.cli!).join("\n")
@@ -248,8 +261,6 @@ describe("CI", () => {
     expect(commands(installs).at(-1)).toContain(
       "for cell in cli-configs cli-npm cli-pnpm cli-yarn cli-bun cli-deno; do",
     )
-    const node = steps(installs).find((s) => s.uses?.startsWith("actions/setup-node@"))
-    expect(node!.with?.["node-version"]).toBe("22.18")
   })
 
   it("the docs name the package managers the CLI is installed with, and Deno runs npm:sumak", () => {

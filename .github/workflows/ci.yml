@@ -523,7 +523,7 @@ jobs:
       matrix:
         include:
           - clients: oldest
-            node: "22.13.0"
+            node: "24.0.0"
             bun: "1.3.0"
             bun-sql: "1.5.0"
           - clients: newest
@@ -667,7 +667,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { cell: node, version: "22.12" }
+          - { cell: node, version: "24.0.0" }
           - { cell: node, version: "24" }
           - { cell: node, version: "26" }
           - { cell: bun, version: "1.3.0" }
@@ -741,7 +741,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22.18"
+          node-version: "24.0.0"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: latest
@@ -869,6 +869,14 @@ jobs:
           name: codemod
           path: codemod-package/sumak-codemod-*.tgz
           if-no-files-found: error
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.12.0"
+      - name: 🔁 Rewrite a 0.3 project on the oldest Node of the codemod
+        run: node scripts/codemod/run.mjs shop sumak-*.tgz codemod-package/*.tgz
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
       - name: 🔁 Rewrite each 0.3 project and type-check it from the tarball
         run: |
           failed=""

@@ -142,18 +142,17 @@ describe("--env", () => {
 
 describe("loadFailure", () => {
   const failure = (path: string, code: string, message: string): string =>
-    loadFailure(path, Object.assign(new Error(message), { code }), "v22.12.0")
+    loadFailure(path, Object.assign(new Error(message), { code }), "v22.17.0")
 
-  it("names the flag, the version and .mjs for a .ts file Node cannot read", () => {
+  it("names the version and .mjs for a .ts file Node cannot read", () => {
     const text = failure(
       "/a/sumak.config.ts",
       "ERR_UNKNOWN_FILE_EXTENSION",
       "Unknown file extension",
     )
-    expect(text).toContain("v22.12.0: Unknown file extension\n")
-    expect(text).toContain("Node 22.18")
-    expect(text).toContain("NODE_OPTIONS=--experimental-strip-types")
-    expect(text).toContain(".mjs")
+    expect(text).toBe(
+      "cannot load /a/sumak.config.ts on Node v22.17.0: Unknown file extension\nuse Node 24 or later, or write the config as .mjs",
+    )
   })
 
   it.each(["ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX", "ERR_INVALID_TYPESCRIPT_SYNTAX"])(
@@ -173,7 +172,7 @@ describe("loadFailure", () => {
     )
     const bare = "Cannot find package 'pg' imported from /a/sumak.config.ts"
     expect(failure("/a/sumak.config.ts", code, bare)).toBe(
-      `cannot load /a/sumak.config.ts on Node v22.12.0: ${bare}`,
+      `cannot load /a/sumak.config.ts on Node v22.17.0: ${bare}`,
     )
   })
 })

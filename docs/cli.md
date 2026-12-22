@@ -32,7 +32,7 @@ export default defineConfig({
 })
 ```
 
-`db` is the `sumak()` instance of the app, or a function (also async) that returns one. The CLI takes its dialect, schema and driver, and closes the driver when the command ends; plugins, hooks and `onQuery` see no statement of the CLI. Node reads the config from 22.18 on without a loader, and a relative import in it needs its extension (`./src/schema.ts`). `namespace` picks the PostgreSQL schema (default `public`); `namespaces` lists more PostgreSQL schemas to read (`migrate` defaults to the `schemas` of the schema definition).
+`db` is the `sumak()` instance of the app, or a function (also async) that returns one. The CLI takes its dialect, schema and driver, and closes the driver when the command ends; plugins, hooks and `onQuery` see no statement of the CLI. Node reads the config without a loader, and a relative import in it needs its extension (`./src/schema.ts`). `namespace` picks the PostgreSQL schema (default `public`); `namespaces` lists more PostgreSQL schemas to read (`migrate` defaults to the `schemas` of the schema definition).
 
 ```bash
 sumak init --dialect pg --driver pg       # write the config and a first schema

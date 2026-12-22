@@ -4,6 +4,7 @@ Eight guides, newest first: [0.9 to 1.0](#09-to-10), [0.8 to 0.9](#08-to-09), [0
 
 - [From 0.3 with the codemod](#from-03-with-the-codemod)
 - [0.9 to 1.0](#09-to-10)
+  - [Node 24](#node-24)
   - [Computed values have their type](#computed-values-have-their-type)
   - [sum() and avg() follow their column](#sum-and-avg-follow-their-column)
   - [Values next to a computed column](#values-next-to-a-computed-column)
@@ -116,7 +117,20 @@ It does not read `.vue`, `.svelte` and `.astro` files, and names those that impo
 
 ## 0.9 to 1.0
 
-1.0 gives a computed value the type that its row type says, and keeps values out of errors. Run your tests after the update, not only `tsc`: most of these changes make a value match a type it already had, so `tsc` does not find code that worked around the old value. The subsections go from what most programs meet to what few do.
+1.0 needs Node 24, gives a computed value the type that its row type says, and keeps values out of errors. Run your tests after the update, not only `tsc`: most of the other changes make a value match a type it already had, so `tsc` does not find code that worked around the old value. The subsections go from what most programs meet to what few do.
+
+### Node 24
+
+**sumak needs Node 24 or newer.** `package.json` declares it in `engines`: npm warns on an older Node, and refuses the install with `engine-strict`. The minimum versions of Bun and Deno stay.
+
+| Before                    | Now              |
+| ------------------------- | ---------------- |
+| `"node": ">=22.12"`       | `"node": ">=24"` |
+| Node 22.12 or newer       | Node 24 or newer |
+| `FROM node:22`            | `FROM node:24`   |
+| `nodejs22.x` (AWS Lambda) | `nodejs24.x`     |
+
+Raise Node where the program runs and in CI first, then update sumak. Node 24 reads a `sumak.config.ts` by itself: remove `NODE_OPTIONS=--experimental-strip-types` if you set it for the CLI. A program that stays on Node 22 stays on sumak 0.9. `sumak-codemod` also runs on Node 22.12, so you can rewrite a project before you raise its Node.
 
 ### Computed values have their type
 

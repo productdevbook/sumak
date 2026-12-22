@@ -6,7 +6,7 @@ The examples use the schema and `db` of [Getting started](./getting-started.md#q
 
 Write a query in a `.sql` file and import it. `tsc` checks the statement against the schema and gives its parameters and rows a type, on PostgreSQL, SQLite, MySQL, MariaDB and SQL Server. No file is generated.
 
-It needs TypeScript 7.1 and Node 22.15; [older TypeScript](#below-typescript-71) uses a command. On PostgreSQL also add `@electric-sql/pglite` 0.6.3 or newer (PostgreSQL 19) to `devDependencies`. Put this in `tsconfig.json`:
+It needs TypeScript 7.1; [older TypeScript](#below-typescript-71) uses a command. On PostgreSQL also add `@electric-sql/pglite` 0.6.3 or newer (PostgreSQL 19) to `devDependencies`. Put this in `tsconfig.json`:
 
 ```json
 {

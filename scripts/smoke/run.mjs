@@ -97,7 +97,6 @@ const cells = {
     run("node", ["smoke.cjs"])
     run("npx", ["--no-install", "sumak", "--help"])
     configs()
-    if (!atLeast(versionOf("node"), [22, 15])) return
     npmInstall(PGLITE)
     copySqlExample()
     run("node", ["--import", "sumak/sql/register", "main.mjs"])
@@ -287,10 +286,7 @@ function missingClient(...command) {
 
 /** Every kind of config file on this Node, and what the CLI says about one Node cannot read. */
 function configs() {
-  const [major, minor] = process.versions.node.split(".").map(Number)
-  const strips = major > 22 || (major === 22 && minor >= 18)
-  const option = strips ? {} : { NODE_OPTIONS: "--experimental-strip-types" }
-  const load = (extension, from, more = "", env = {}) => {
+  const load = (extension, from, more = "") => {
     const name = `sumak.config.${extension}`
     write(
       name,
@@ -301,7 +297,7 @@ ${more}
 export default { db: sumak({ dialect: sqliteDialect(), schema }) }
 `,
     )
-    const result = sumak([process.execPath, BIN], ["doctor", "--offline"], env)
+    const result = sumak([process.execPath, BIN], ["doctor", "--offline"])
     rmSync(join(project, name))
     return result
   }
@@ -310,19 +306,12 @@ export default { db: sumak({ dialect: sqliteDialect(), schema }) }
     write(`schema.${extension}`, SCHEMA)
     const more = typed ? "export const count: number = 1" : ""
     const from = `./schema.${extension}`
-    if (typed && !strips) {
-      const { status, stderr } = load(extension, from, more)
-      assert.equal(status, 1)
-      for (const part of ["Node 22.18", "NODE_OPTIONS=--experimental-strip-types", ".mjs"]) {
-        assert.ok(stderr.includes(part), `the error does not name ${part}`)
-      }
-    }
-    const { status, stdout } = load(extension, from, more, typed ? option : {})
+    const { status, stdout } = load(extension, from, more)
     assert.equal(status, 0)
     assert.match(stdout, /^tables: 1$/m)
   }
   const failure = (...args) => {
-    const { status, stderr } = load("ts", ...args, option)
+    const { status, stderr } = load("ts", ...args)
     assert.equal(status, 1)
     return stderr
   }

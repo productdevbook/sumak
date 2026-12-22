@@ -4,6 +4,8 @@ Written by `scripts/changelog.ts` from the commits of each release. The code to 
 
 ## 1.0.0-rc.1 (2026-12-22)
 
+Tagged, and not published to npm.
+
 ### Breaking
 
 - the result of every function, operator and CASE has the type it says ([#316](https://github.com/productdevbook/sumak/pull/316)). Migrate: [Computed values have their type](MIGRATION.md#computed-values-have-their-type), [sum() and avg() follow their column](MIGRATION.md#sum-and-avg-follow-their-column), [Values next to a computed column](MIGRATION.md#values-next-to-a-computed-column)

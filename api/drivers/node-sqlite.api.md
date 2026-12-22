@@ -88,8 +88,7 @@ export interface SqliteDriverOptions<Db> {
 
 ````ts
 /**
- * Adapt a `DatabaseSync` of Node's own `node:sqlite` to sumak's {@link Driver}. Needs Node 22.13
- * or newer, where the module works without a flag.
+ * Adapt a `DatabaseSync` of Node's own `node:sqlite` to sumak's {@link Driver}.
  *
  * ```ts
  * import { DatabaseSync } from "node:sqlite"

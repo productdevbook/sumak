@@ -48,7 +48,7 @@ export const DRIVERS: readonly DriverRow[] = [
     factory: "nodeSqliteDriver",
     database: "SQLite",
     packages: [],
-    runtime: "`node:sqlite`, Node.js 22.13 or newer",
+    runtime: "`node:sqlite` of Node",
   },
   {
     entry: "bun-sql",
