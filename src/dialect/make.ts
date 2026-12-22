@@ -5,12 +5,13 @@ import type { ColumnTypeOf } from "../printer/ddl-types.ts"
 import type { Printer } from "../printer/types.ts"
 import type { SQLDialect } from "../types.ts"
 import { echo, quote } from "../utils/quote.ts"
-import { capabilitiesFor } from "./capabilities.ts"
-import { FEATURE_NAMES } from "./feature-names.ts"
+import type { Capabilities } from "./capabilities.ts"
+import { featureNames } from "./feature-names.ts"
 import { supportsDef } from "./features.ts"
 import type { RefusedFeatures } from "./refused.ts"
 import type { Dialect } from "./types.ts"
 import { engineOf, MINIMUM_VERSIONS, parseVersion } from "./version.ts"
+import type { DialectVersion } from "./version.ts"
 
 export function rejectOptions(
   engine: SQLDialect,
@@ -36,6 +37,7 @@ interface DialectParts {
   readonly refused: RefusedFeatures
   readonly errors: ErrorReader
   readonly columnType: ColumnTypeOf
+  capabilities(version: DialectVersion): Capabilities
   printer(dialect: Dialect): Printer
 }
 
@@ -43,13 +45,15 @@ export function makeDialect<D extends SQLDialect>(
   name: SQLDialect,
   flavor: "mysql" | "mariadb" | undefined,
   given: unknown,
-  { refused, errors, columnType, printer }: DialectParts,
+  { refused, errors, columnType, capabilities: capabilitiesOf, printer }: DialectParts,
 ): Dialect<D> {
   readErrorsWith(name, errors)
   const engine = engineOf(name, flavor)
   const versionGiven = given !== undefined
-  const version = versionGiven ? parseVersion(engine, given) : MINIMUM_VERSIONS[engine]
-  const capabilities = capabilitiesFor(engine, version)
+  const version = versionGiven
+    ? parseVersion(engine, given)
+    : Object.freeze(MINIMUM_VERSIONS[engine])
+  const capabilities = capabilitiesOf(version)
   const dialect: Dialect = Object.freeze({
     name,
     flavor,
@@ -59,7 +63,7 @@ export function makeDialect<D extends SQLDialect>(
     capabilities,
     transactionalDdl: capabilities.transactionalDdl,
     supports: (feature: Parameters<Dialect["supports"]>[0]) => {
-      if (!FEATURE_NAMES.includes(feature)) {
+      if (!featureNames().has(feature)) {
         throw new InvalidArgumentError(
           `dialect.supports() takes the name of a feature in FEATURES, got ${echo(feature)}.`,
         )

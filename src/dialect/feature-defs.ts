@@ -7,7 +7,7 @@ import type { Engine } from "./version.ts"
  * bundler drops the ones a dialect never refuses.
  *
  * **Adding a feature.** Add a constant here, name it in `FEATURES` (`features.ts`) and
- * `FEATURE_NAMES` (`feature-names.ts`), and in the table of every engine whose oldest supported
+ * `NAMES` (`feature-names.ts`), and in the table of every engine whose oldest supported
  * release lacks it (`refused.ts`). `since` is keyed by
  * engine (`pg`, `mysql`, `mariadb`, `sqlite`, `mssql`); an engine that
  * is absent has no support. `dialects` lists the dialect names that

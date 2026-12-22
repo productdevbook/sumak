@@ -10,13 +10,13 @@ export interface DialectVersion {
   readonly minor: number
 }
 
-export const ENGINE_NAMES: Readonly<Record<Engine, string>> = Object.freeze({
+export const ENGINE_NAMES: Readonly<Record<Engine, string>> = {
   pg: "PostgreSQL",
   mysql: "MySQL",
   mariadb: "MariaDB",
   sqlite: "SQLite",
   mssql: "SQL Server",
-})
+}
 
 const MSSQL_PRODUCT_YEARS: Readonly<Record<number, number>> = {
   13: 2016,
@@ -30,13 +30,13 @@ function version(raw: string, major: number, minor: number): DialectVersion {
   return Object.freeze({ raw, major, minor })
 }
 
-export const MINIMUM_VERSIONS: Readonly<Record<Engine, DialectVersion>> = Object.freeze({
-  pg: version("15", 15, 0),
-  mysql: version("8.4", 8, 4),
-  mariadb: version("10.11", 10, 11),
-  sqlite: version("3.45", 3, 45),
-  mssql: version("2019", 2019, 0),
-})
+export const MINIMUM_VERSIONS: Readonly<Record<Engine, DialectVersion>> = {
+  pg: { raw: "15", major: 15, minor: 0 },
+  mysql: { raw: "8.4", major: 8, minor: 4 },
+  mariadb: { raw: "10.11", major: 10, minor: 11 },
+  sqlite: { raw: "3.45", major: 3, minor: 45 },
+  mssql: { raw: "2019", major: 2019, minor: 0 },
+}
 
 export function engineOf(name: SQLDialect, flavor?: "mysql" | "mariadb"): Engine {
   return name === "mysql" && flavor === "mariadb" ? "mariadb" : name

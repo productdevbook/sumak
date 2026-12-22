@@ -1,8 +1,4 @@
-/**
- * The names of `FEATURES`, without the definitions: `dialect.supports()` tells a feature that is
- * always there from a name that does not exist.
- */
-export const FEATURE_NAMES: readonly string[] = `
+const NAMES = `
 RETURNING RETURNING_UPDATE RETURNING_DELETE UPDATE_ORDER_LIMIT DISTINCT_ON INTERSECT_ALL
 EXCEPT_ALL BETWEEN_SYMMETRIC IS_DISTINCT_FROM ILIKE FETCH_WITH_TIES LATERAL_JOIN TABLESAMPLE
 CTE_MATERIALIZED RECURSIVE_SEARCH_CYCLE GENERATE_SERIES_FN JSON_ELEMENTS_FN JSON_ENTRIES_FN
@@ -33,5 +29,12 @@ TX_ROLLBACK_CHAIN TX_CONSISTENT_SNAPSHOT TX_SQLITE_LOCKING TX_DEFERRABLE TX_RELE
 TX_SNAPSHOT_ISOLATION EXPLAIN_ANALYZE EXPLAIN_JSON EXPLAIN_YAML EXPLAIN_XML EXPLAIN_TREE
 CAST_AS_JSON JSON_RETURNING_CLAUSE WITH_BEFORE_UPDATE_DELETE
 `
-  .trim()
-  .split(/\s+/)
+
+let names: ReadonlySet<string> | undefined
+
+/**
+ * The names of `FEATURES`, without the definitions: `dialect.supports()` tells a feature that is
+ * always there from a name that does not exist.
+ */
+export const featureNames = (): ReadonlySet<string> =>
+  (names ??= new Set(NAMES.trim().split(/\s+/)))

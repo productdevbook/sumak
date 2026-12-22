@@ -7,6 +7,8 @@ import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { serial } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { NAME_LIMITS } from "../../src/utils/identifier.ts"
+import { MAX_ROWS } from "../../src/utils/limits.ts"
 
 const all = { insert: true, update: true, delete: true }
 
@@ -84,6 +86,27 @@ describe("Dialect.capabilities", () => {
     expect(() => {
       ;(caps as { maxParameters: number }).maxParameters = 1
     }).toThrow(TypeError)
+  })
+
+  it("the limits known by dialect name are those of the dialect", () => {
+    for (const { name, capabilities } of [
+      pgDialect(),
+      mysqlDialect(),
+      sqliteDialect(),
+      mssqlDialect(),
+    ]) {
+      const { maxIdentifierLength, maxAliasLength, identifierLengthUnit } = capabilities
+      expect(MAX_ROWS[name], name).toBe(capabilities.maxRowsPerValues)
+      expect(NAME_LIMITS[name], name).toEqual(
+        maxIdentifierLength === null
+          ? null
+          : {
+              name: maxIdentifierLength,
+              alias: maxAliasLength,
+              bytes: identifierLengthUnit === "bytes",
+            },
+      )
+    }
   })
 
   it("transactionalDdl on the dialect is the capability", () => {
