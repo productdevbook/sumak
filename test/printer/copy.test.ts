@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
-import { copyField, printCopy } from "../../src/printer/copy.ts"
+import { printCopy } from "../../src/printer/copy-statement.ts"
+import { copyField } from "../../src/printer/copy.ts"
 
 describe("copyField()", () => {
   it.each([

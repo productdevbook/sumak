@@ -58,6 +58,23 @@ describe("what importing sumak bundles", () => {
     expect(files.filter((file) => heavy(file) && !file.startsWith("src/sql/"))).toEqual([])
   })
 
+  it("loads the rows of copyInto() with import(), from modules that import nothing of the rest", () => {
+    const files = reachable("src/index.ts")
+    expect(files).toContain("src/query/copy-into.ts")
+    expect(files).not.toContain("src/query/copy-rows.ts")
+    expect(files).not.toContain("src/printer/copy.ts")
+    expect(readFileSync("src/query/copy-into.ts", "utf8")).toContain('import("./copy-rows.ts")')
+    expect(reachable("src/query/copy-rows.ts").sort()).toEqual([
+      "src/printer/copy.ts",
+      "src/query/copy-rows.ts",
+    ])
+  })
+
+  it("reaches the softDelete plugin through its factory only", () => {
+    expect(reachable("src/sumak.ts")).not.toContain("src/plugin/soft-delete.ts")
+    expect(reachable("src/plugin/factories.ts")).toContain("src/plugin/soft-delete.ts")
+  })
+
   it("sumak/ddl is where the DDL printer comes in", () => {
     expect(reachable("src/ddl.ts")).toContain("src/printer/ddl.ts")
   })

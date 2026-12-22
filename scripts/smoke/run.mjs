@@ -196,6 +196,7 @@ const cells = {
     assert.deepEqual(await askWorker(await bundle("worker.mjs")), {
       sql: 'SELECT "id", "name" FROM "users" WHERE ("id" = ?)',
       params: [7],
+      copied: { rows: 1, method: "insert" },
     })
 
     copySqlExample()

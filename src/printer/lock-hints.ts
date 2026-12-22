@@ -6,7 +6,8 @@ import type {
   TableRefNode,
 } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
-import { enginesOf, unsupportedFeature, unsupportedForm } from "../dialect/features.ts"
+import { FOR_NO_KEY_UPDATE } from "../dialect/feature-defs.ts"
+import { enginesOf, unsupportedDef, unsupportedForm } from "../dialect/features.ts"
 import type { DialectLike } from "../dialect/types.ts"
 import type { Engine } from "../dialect/version.ts"
 import { InvalidQueryError } from "../errors.ts"
@@ -57,7 +58,7 @@ export function lockHints(
   dialect: DialectLike,
 ): LockHints {
   if (lock.mode !== "UPDATE" && lock.mode !== "SHARE") {
-    throw unsupportedFeature(dialect, "FOR_NO_KEY_UPDATE")
+    throw unsupportedDef(dialect, FOR_NO_KEY_UPDATE)
   }
   const refuse = (what: string, runsOn: readonly Engine[] = []): never => {
     throw unsupportedForm(dialect, `FOR ${lock.mode} ${what}`, runsOn)

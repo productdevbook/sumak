@@ -2,6 +2,7 @@ import { InvalidConfigError } from "../errors.ts"
 import { MysqlPrinter } from "../printer/mysql.ts"
 import { echo } from "../utils/quote.ts"
 import { makeDialect, rejectOptions } from "./make.ts"
+import { MARIADB_REFUSED, MYSQL_REFUSED } from "./refused.ts"
 import type { Branded, Dialect } from "./types.ts"
 
 export interface MysqlOptions {
@@ -59,6 +60,7 @@ export function mysqlDialect<const O extends MysqlOptions = {}>(options?: O): Di
     "mysql",
     flavor ?? "mysql",
     options?.version,
+    flavor === "mariadb" ? MARIADB_REFUSED : MYSQL_REFUSED,
     (d) => new MysqlPrinter(d),
   )
 }

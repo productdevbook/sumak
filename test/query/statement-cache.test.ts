@@ -457,6 +457,62 @@ describe("what still happens for a statement whose text is kept", () => {
     expect(byId(db, 1).toSQL().sql).not.toContain("other")
   })
 
+  it.each<[string, Name, Make, Make]>([
+    [
+      "BETWEEN SYMMETRIC",
+      "mysql",
+      (db, n) =>
+        db
+          .selectFrom("users")
+          .select("id")
+          .where(({ users }: Loose) => users.age.between(n, 9)),
+      (db, n) =>
+        db
+          .selectFrom("users")
+          .select("id")
+          .where(({ users }: Loose) => users.age.between(n, 9, { symmetric: true })),
+    ],
+    [
+      "FULL OUTER JOIN",
+      "mysql",
+      (db) =>
+        db
+          .selectFrom("users")
+          .leftJoin("posts", ({ users, posts }: Loose) => posts.userId.eq(users.id))
+          .select(({ users }: Loose) => ({ id: users.id })),
+      (db) =>
+        db
+          .selectFrom("users")
+          .fullJoin("posts", ({ users, posts }: Loose) => posts.userId.eq(users.id))
+          .select(({ users }: Loose) => ({ id: users.id })),
+    ],
+    [
+      "RETURNING on UPDATE",
+      "mysql",
+      (db, n) => db.update("users").set({ age: n }).allRows(),
+      (db, n) => db.update("users").set({ age: n }).allRows().returning("id"),
+    ],
+    [
+      "INSERT OR IGNORE",
+      "pg",
+      (db, n) => db.insertInto("pairs").values({ a: `${n}` }),
+      (db, n) =>
+        db
+          .insertInto("pairs")
+          .values({ a: `${n}` })
+          .orIgnore(),
+    ],
+  ])("refuses %s on %s every time, as the first time", (feature, name, allowed, refused) => {
+    const db = make(name)
+    warm(() => allowed(db, 1))
+    const first = outcome(() => refused(make(name), 1).toSQL())
+    expect(first.error).toContain(feature)
+    for (const n of [1, 2, 3, 4]) {
+      expect(outcome(() => refused(db, n).toSQL())).toEqual(first)
+      expect(outcome(() => allowed(db, n).toSQL()).error).toBeUndefined()
+    }
+  })
+
   it("refuses an UPDATE and a DELETE without a condition", () => {
     const db = make("pg")
     warm(() => db.update("users").set({ age: 1 }).allRows())

@@ -12,8 +12,9 @@ import { assertConstantTarget } from "../ast/parameterless.ts"
 import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { CompiledQueryFn } from "../builder/compiled.ts"
 import type { ExplainBuilder } from "../builder/explain.ts"
+import { ON_CONFLICT_CONSTRAINT, PG_ARRAY_FNS } from "../dialect/feature-defs.ts"
 import type { Supports } from "../dialect/features.ts"
-import { assertFeature, unsupportedForm } from "../dialect/features.ts"
+import { assertDef, unsupportedForm } from "../dialect/features.ts"
 import type { OneOptions, RunOptions, StreamOptions } from "../driver/execute.ts"
 import { assertStandardSchema } from "../driver/row-validation.ts"
 import { assertLabel } from "../driver/statement.ts"
@@ -251,7 +252,7 @@ export class InsertBuilder<
       if (strategy !== "unnest") {
         throw new InvalidArgumentError(`values(): strategy takes "unnest", got ${echo(strategy)}.`)
       }
-      assertFeature(this.#ctx.dialect.name, "PG_ARRAY_FNS")
+      assertDef(this.#ctx.dialect.name, PG_ARRAY_FNS)
     }
     const list: readonly unknown[] = Array.isArray(rows) ? rows : [rows]
     if (list.length === 0) {
@@ -733,8 +734,7 @@ export class InsertBuilder<
             ],
           }
         : conflict.action
-    if (target?.constraint !== undefined)
-      assertFeature(this.#ctx.dialect.name, "ON_CONFLICT_CONSTRAINT")
+    if (target?.constraint !== undefined) assertDef(this.#ctx.dialect.name, ON_CONFLICT_CONSTRAINT)
     if (this.#ctx.dialect.name !== "mysql") {
       const out: OnConflictNode = {
         columns: target?.columns ? [...target.columns] : [],

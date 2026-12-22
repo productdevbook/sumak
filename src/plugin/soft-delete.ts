@@ -21,6 +21,8 @@ import {
   withSearchTables,
 } from "./row-scope.ts"
 import type { RowScope, SearchTables } from "./row-scope.ts"
+import { SOFT_DELETE } from "./soft-delete-tag.ts"
+import type { SoftDeleting } from "./soft-delete-tag.ts"
 import { tableKey } from "./table-key.ts"
 import type { TableKeys } from "./table-key.ts"
 import type { PluginSchema, PluginTargets, SumakPlugin } from "./types.ts"
@@ -95,8 +97,9 @@ export interface ResolvedSoftDeleteConfig {
 }
 
 /** @internal */
-export class SoftDeletePlugin implements SumakPlugin {
+export class SoftDeletePlugin implements SoftDeleting {
   readonly name = "soft-delete"
+  readonly [SOFT_DELETE] = true
   readonly #tables: ReadonlySet<string>
   readonly #column: string
   readonly #flag: SoftDeleteFlag

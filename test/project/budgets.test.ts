@@ -8,7 +8,7 @@ import {
   queriesSource,
   schemaSource,
 } from "../../bench/types/generate.ts"
-import { overBudget } from "../../scripts/budget.ts"
+import { firstLoad, overBudget } from "../../scripts/budget.ts"
 
 describe("overBudget", () => {
   it("allows growth up to the tolerance and any reduction", () => {
@@ -26,6 +26,28 @@ describe("overBudget", () => {
       "b: in the baseline but not measured",
       "a: measured but not in the baseline",
     ])
+  })
+})
+
+describe("firstLoad", () => {
+  it("follows import statements from the entry and leaves out what import() loads", () => {
+    const outputs = {
+      "app.js": {
+        entryPoint: "app.mjs",
+        imports: [
+          { path: "shared.js", kind: "import-statement" },
+          { path: "lazy.js", kind: "dynamic-import" },
+          { path: "node:fs", kind: "import-statement" },
+        ],
+      },
+      "shared.js": { imports: [] },
+      "lazy.js": {
+        entryPoint: "lazy.mjs",
+        imports: [{ path: "only-lazy.js", kind: "import-statement" }],
+      },
+      "only-lazy.js": { imports: [] },
+    }
+    expect(firstLoad(outputs).sort()).toEqual(["app.js", "shared.js"])
   })
 })
 
@@ -66,8 +88,11 @@ describe("the type-check fixtures", () => {
 })
 
 describe("bench/size.json", () => {
-  it("has one number for each dialect entry", () => {
+  it("has the whole bundle and its first chunk for each dialect, and an app that only builds SQL", () => {
     const sizes = JSON.parse(readFileSync("bench/size.json", "utf8")) as Record<string, number>
-    expect(Object.keys(sizes)).toEqual(["pg", "mysql", "sqlite", "mssql"])
+    expect(Object.keys(sizes)).toEqual([
+      ...["pg", "mysql", "sqlite", "mssql"].flatMap((name) => [name, `${name} first chunk`]),
+      "pg sql only",
+    ])
   })
 })

@@ -31,17 +31,14 @@ import type {
   SelectNode,
   TableFunctionNode,
   TableRefNode,
+  TemporalClause,
   TupleNode,
   UpdateNode,
   WindowFunctionNode,
 } from "../ast/nodes.ts"
 import { outputName } from "../ast/output-name.ts"
-import {
-  assertFeature,
-  supportsFeature,
-  unsupportedForm,
-  unsupportedFeature,
-} from "../dialect/features.ts"
+import { unsupportedForm } from "../dialect/features.ts"
+import { MSSQL_REFUSED } from "../dialect/refused.ts"
 import type { Dialect } from "../dialect/types.ts"
 import type { Engine } from "../dialect/version.ts"
 import {
@@ -56,7 +53,7 @@ import { isInt32 } from "../utils/integer.ts"
 import { assertValuesRows } from "../utils/limits.ts"
 import { validateDataType } from "../utils/security.ts"
 import { withFilterAsCase } from "./aggregate-filter.ts"
-import { BasePrinter } from "./base.ts"
+import { mssqlCastType } from "./cast-types.ts"
 import { distinctOnAsRowNumber } from "./distinct-on.ts"
 import { LIMITED_ROWS, isLimited, sourceJoins, throughRows } from "./dml-sources.ts"
 import { ExcludedRefs } from "./excluded.ts"
@@ -64,6 +61,7 @@ import { qualifiedKeys, withoutName } from "./json-from.ts"
 import { lowerBothSides } from "./like-insensitive.ts"
 import { lockHints } from "./lock-hints.ts"
 import type { LockHints } from "./lock-hints.ts"
+import { MergingPrinter } from "./merging.ts"
 import { openJsonAccess } from "./openjson.ts"
 import {
   assertFrameKeys,
@@ -240,9 +238,9 @@ function mergeKeys(
 }
 
 /** @internal */
-export class MssqlPrinter extends BasePrinter {
+export class MssqlPrinter extends MergingPrinter {
   constructor(dialect?: Dialect) {
-    super("mssql", dialect)
+    super("mssql", dialect, MSSQL_REFUSED)
   }
 
   /** Style 126 writes every fractional digit, and CAST reads it back whatever the session's language. */
@@ -253,6 +251,25 @@ export class MssqlPrinter extends BasePrinter {
     return node.exact === "text"
       ? `CONVERT(nvarchar(50), ${expr}, 126)`
       : `CAST(${expr} AS ${node.dataType})`
+  }
+
+  protected override castType(dataType: string): string {
+    return mssqlCastType(dataType)
+  }
+
+  protected override printTemporalClause(clause: TemporalClause): string {
+    switch (clause.kind) {
+      case "as_of":
+        return `FOR SYSTEM_TIME AS OF ${this.printExpression(clause.timestamp)}`
+      case "from_to":
+        return `FOR SYSTEM_TIME FROM ${this.printExpression(clause.start)} TO ${this.printExpression(clause.end)}`
+      case "between":
+        return `FOR SYSTEM_TIME BETWEEN ${this.printExpression(clause.start)} AND ${this.printExpression(clause.end)}`
+      case "contained_in":
+        return `FOR SYSTEM_TIME CONTAINED IN (${this.printExpression(clause.start)}, ${this.printExpression(clause.end)})`
+      case "all":
+        return "FOR SYSTEM_TIME ALL"
+    }
   }
 
   #output: { prefix: string; target: string } | undefined
@@ -655,7 +672,7 @@ export class MssqlPrinter extends BasePrinter {
    * `GROUP BY`, in an aggregate or in `OUTPUT`.
    */
   protected override printJsonAccess(node: JsonAccessNode): string {
-    assertFeature(this.info, "JSON_ARROW")
+    this.requires("JSON_ARROW")
     const place = this.#output ? "OUTPUT" : this.#noSubquery
     if (place !== undefined) {
       throw unsupportedForm(
@@ -774,25 +791,25 @@ export class MssqlPrinter extends BasePrinter {
    */
   protected override printFrameSpec(frame: FrameSpec): string {
     if (frame.exclude !== undefined) {
-      assertFeature(this.info, "FRAME_EXCLUDE")
+      this.requires("FRAME_EXCLUDE")
     }
     return super.printFrameSpec(frame)
   }
 
   protected override printInsert(node: InsertNode): string {
-    if (node.unnest !== undefined) assertFeature(this.info, "PG_ARRAY_FNS")
+    if (node.unnest !== undefined) this.requires("PG_ARRAY_FNS")
     if (node.onDuplicateKeyUpdate && node.onDuplicateKeyUpdate.length > 0) {
-      assertFeature(this.info, "ON_DUPLICATE_KEY_UPDATE")
+      this.requires("ON_DUPLICATE_KEY_UPDATE")
     }
     if (node.insertMode && node.insertMode !== "INSERT") {
-      throw unsupportedFeature(this.info, "INSERT_OR_IGNORE", node.insertMode)
+      throw this.lacks("INSERT_OR_IGNORE", node.insertMode)
     }
     if (node.overriding) {
       // MSSQL has no inline `OVERRIDING` clause. The closest analogue
       // is `SET IDENTITY_INSERT <table> ON`, but that's a separate
       // statement with session-scoped state — silently rewriting one
       // into the other would surprise callers.
-      assertFeature(this.info, "INSERT_OVERRIDING")
+      this.requires("INSERT_OVERRIDING")
     }
     if (node.onConflict) return this.#printUpsert(node, node.onConflict)
 
@@ -959,7 +976,7 @@ export class MssqlPrinter extends BasePrinter {
    * key is kept, because a MERGE does not see the rows it has inserted.
    */
   #printUpsert(node: InsertNode, conflict: OnConflictNode): string {
-    if (conflict.constraint !== undefined) assertFeature(this.info, "ON_CONFLICT_CONSTRAINT")
+    if (conflict.constraint !== undefined) this.requires("ON_CONFLICT_CONSTRAINT")
     if (conflict.targetWhere !== undefined) {
       throw unsupportedForm(this.info, "onConflict(columns, { where })", ["pg", "sqlite"])
     }
@@ -1156,7 +1173,7 @@ export class MssqlPrinter extends BasePrinter {
   }
 
   protected override printFullTextSearch(node: FullTextSearchNode): string {
-    if (node.mode === "web") assertFeature(this.info, "FTS_WEB_QUERY")
+    if (node.mode === "web") this.requires("FTS_WEB_QUERY")
     const cols = node.columns.map((c) => this.printExpression(c)).join(", ")
     const query = this.printExpression(node.query)
     const fn = node.mode === "natural" ? "FREETEXT" : "CONTAINS"
@@ -1193,7 +1210,7 @@ export class MssqlPrinter extends BasePrinter {
    */
   protected override printBinaryOp(node: BinaryOpNode): string {
     if (node.op === "IS DISTINCT FROM" || node.op === "IS NOT DISTINCT FROM") {
-      throw unsupportedFeature(this.info, "IS_DISTINCT_FROM", node.op)
+      throw this.lacks("IS_DISTINCT_FROM", node.op)
     }
     if (node.op === "ILIKE" || node.op === "NOT ILIKE") {
       return super.printBinaryOp(lowerBothSides(node, "mssql"))
@@ -1286,7 +1303,7 @@ export class MssqlPrinter extends BasePrinter {
     // SQL Server's `JSON_VALUE` always returns nvarchar(4000); it has
     // no `RETURNING <type>` clause and the parser rejects it.
     if (node.returningType !== undefined) {
-      throw unsupportedFeature(this.info, "JSON_RETURNING_CLAUSE")
+      throw this.lacks("JSON_RETURNING_CLAUSE")
     }
     if (node.extractField !== undefined) return this.printMssqlExtract(node)
     switch (upper) {
@@ -1455,9 +1472,9 @@ export class MssqlPrinter extends BasePrinter {
    */
   protected override printIsJson(node: IsJsonNode): string {
     const kind = node.kind ?? "value"
-    if (kind !== "value") assertFeature(this.info, "IS_JSON_KIND")
+    if (kind !== "value") this.requires("IS_JSON_KIND")
     const tested = this.printExpression(node.expr)
-    const call = supportsFeature(this.info, "IS_JSON_KIND")
+    const call = this.supports("IS_JSON_KIND")
       ? `ISJSON(${tested}, ${kind.toUpperCase()})`
       : `ISJSON(REPLACE(CAST(N'[[~],{"k":~}]' AS nvarchar(max)), N'~', ${tested}))`
     return `(${call} = ${node.negated ? 0 : 1})`
@@ -1465,18 +1482,13 @@ export class MssqlPrinter extends BasePrinter {
 
   /** MSSQL has no `ARRAY[...]` literal syntax. */
   protected override printArrayExpr(_node: ArrayExprNode): string {
-    throw unsupportedFeature(
-      this.info,
-      "ARRAY_LITERALS",
-      undefined,
-      "Use OPENJSON, or a table of values.",
-    )
+    throw this.lacks("ARRAY_LITERALS", undefined, "Use OPENJSON, or a table of values.")
   }
 
   /** SQL Server takes `ANY` / `ALL` over a subquery only, not over an array or a bound parameter. */
   protected override printQuantified(node: QuantifiedExprNode): string {
     if (node.operand.type !== "subquery") {
-      assertFeature(this.info, "QUANTIFIED_ARRAY")
+      this.requires("QUANTIFIED_ARRAY")
     }
     return super.printQuantified(node)
   }
@@ -1517,7 +1529,7 @@ export class MssqlPrinter extends BasePrinter {
     if (node.returning.length === 0) {
       return `${super.printMerge(node)};`
     }
-    assertFeature(this.info, "MERGE_RETURNING")
+    this.requires("MERGE_RETURNING")
     // Print the rest of the statement via the base printer with an
     // empty returning slot, then append the MSSQL-flavored OUTPUT
     // tail. This keeps the base printer the single source of truth
