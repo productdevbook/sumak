@@ -408,8 +408,11 @@ export class SelectBuilder<
   }
 
   #next<S2 = S, O2 = O, D2 = D>(patch: Partial<State>): SelectBuilder<S2, O2, D2, Dia, F> {
+    return this.#into({ ...this.#state, ...patch })
+  }
+
+  #into<S2 = S, O2 = O, D2 = D>(state: State): SelectBuilder<S2, O2, D2, Dia, F> {
     const st = this.#state
-    const state: State = { ...st, ...patch }
     const next = new SelectBuilder<S2, O2, D2, Dia, F>(this.#ctx, state)
     if (
       state.from === st.from &&
@@ -500,7 +503,7 @@ export class SelectBuilder<
     }
     let columns = this.#state.columns
     for (const node of added) columns = push(columns, node)
-    return this.#next({ columns })
+    return this.#into({ ...this.#state, columns })
   }
 
   #addFields(fields: unknown, into: ExpressionNode[]): void {
@@ -721,11 +724,10 @@ export class SelectBuilder<
   where(predicate: Predicate<S>): SelectBuilder<S, O, D, Dia, F> {
     const node = predicateNode(predicate, ".where", this.#tables())
     const current = this.#state.where
-    return this.#next({
-      where: current
-        ? Object.freeze({ type: "binary_op", op: "AND", left: current, right: node })
-        : node,
-    })
+    const where: ExpressionNode = current
+      ? Object.freeze({ type: "binary_op", op: "AND", left: current, right: node })
+      : node
+    return this.#into({ ...this.#state, where })
   }
 
   /**
@@ -863,7 +865,7 @@ export class SelectBuilder<
         : this.#named([by]).map((n) => orderNode(new OrderTerm(n, direction, nulls)))
     let orderBy = this.#state.orderBy
     for (const term of terms) orderBy = push(orderBy, term)
-    return this.#next({ orderBy })
+    return this.#into({ ...this.#state, orderBy })
   }
 
   /**
@@ -895,7 +897,8 @@ export class SelectBuilder<
     n: number | PlaceholderMarker,
     options?: { withTies?: boolean },
   ): SelectBuilder<S, O, D, Dia, F> {
-    return this.#next({
+    return this.#into({
+      ...this.#state,
       limit: rowCountNode(n, ".limit()"),
       withTies: options?.withTies === true,
     })
@@ -913,7 +916,7 @@ export class SelectBuilder<
    * ```
    */
   offset(n: number | PlaceholderMarker): SelectBuilder<S, O, D, Dia, F> {
-    return this.#next({ offset: rowCountNode(n, ".offset()") })
+    return this.#into({ ...this.#state, offset: rowCountNode(n, ".offset()") })
   }
 
   /**
@@ -1535,7 +1538,8 @@ export class SelectBuilder<
       ...(onNode ? { on: onNode } : {}),
       ...(lateral ? { lateral: true } : {}),
     })
-    return this.#next<unknown, O, D>({
+    return this.#into<unknown, O, D>({
+      ...this.#state,
       joins: push(this.#state.joins, join),
       aliases: push(this.#state.aliases, alias),
       sourceCount: this.#state.sourceCount + 1,
