@@ -62,7 +62,7 @@ describe("String functions", () => {
       .select({ joined: concat(val("a"), val("b"), val("c")) })
       .toSQL()
     expect(q.sql).toContain("CONCAT(")
-    expect(q.sql).toContain("CONCAT($1, $2, $3)")
+    expect(q.sql).toContain("CONCAT($1::text, $2::text, $3::text)")
     expect(q.params).toEqual(["a", "b", "c"])
   })
 

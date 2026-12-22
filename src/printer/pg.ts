@@ -44,6 +44,13 @@ function outputType(node: ParamNode): string | undefined {
   return Number.isInteger(value) && value >= -INT32 && value < INT32 ? "int4" : "float8"
 }
 
+/** CONCAT takes arguments of any type, so PostgreSQL cannot find the type of an untyped parameter. */
+function concatArg(arg: ExpressionNode): ExpressionNode {
+  if (arg.type !== "param" || arg.castType !== undefined) return arg
+  const castType = arg.value instanceof Uint8Array ? "bytea" : (outputType(arg) ?? "text")
+  return { ...arg, castType }
+}
+
 type ValueKind = "number" | "boolean" | "date" | "untyped" | "expression"
 
 /** What a CASE result or a set operation output is made of; `undefined` for NULL, which fits any. */
@@ -267,6 +274,10 @@ export class PgPrinter extends MergingPrinter {
   ): string | undefined {
     if ((upper === "SUM" || upper === "AVG") && !this.insideOver) {
       const args = exactAll(node.args)
+      if (args !== node.args) return this.printCallBody({ ...node, args })
+    }
+    if (upper === "CONCAT") {
+      const args = mapPreserve(node.args, concatArg)
       if (args !== node.args) return this.printCallBody({ ...node, args })
     }
     return super.printDialectFunction(node, upper)

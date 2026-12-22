@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { column } from "../../src/query/expression.ts"
+import { column, val } from "../../src/query/expression.ts"
 import * as f from "../../src/query/functions.ts"
 import { expectSql, roots } from "./functions-fixture.ts"
 
@@ -786,10 +786,25 @@ describe("SQL functions per dialect", () => {
             .selectFrom("events")
             .select(({ events: e }) => ({ x: f.concat(e.name, " - ", e.label) })),
         {
-          pg: ['SELECT CONCAT("name", $1, "label") AS "x" FROM "events"', [" - "]],
+          pg: ['SELECT CONCAT("name", $1::text, "label") AS "x" FROM "events"', [" - "]],
           mysql: ["SELECT CONCAT(`name`, ?, `label`) AS `x` FROM `events`", [" - "]],
           sqlite: ['SELECT CONCAT("name", ?, "label") AS "x" FROM "events"', [" - "]],
           mssql: ["SELECT CONCAT([name], @p0, [label]) AS [x] FROM [events]", [" - "]],
+        },
+      )
+    })
+
+    it("concat tells PostgreSQL the type of each value, which it cannot find", () => {
+      expectSql(
+        (q) => q.selectFrom("events").select(() => ({ x: f.concat("a", val(5), val(true)) })),
+        {
+          pg: [
+            'SELECT CONCAT($1::text, $2::int4, $3::boolean) AS "x" FROM "events"',
+            ["a", 5, true],
+          ],
+          mysql: ["SELECT CONCAT(?, ?, ?) AS `x` FROM `events`", ["a", 5, true]],
+          sqlite: ['SELECT CONCAT(?, ?, ?) AS "x" FROM "events"', ["a", 5, 1]],
+          mssql: ["SELECT CONCAT(@p0, @p1, @p2) AS [x] FROM [events]", ["a", 5, true]],
         },
       )
     })

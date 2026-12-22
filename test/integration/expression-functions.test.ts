@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 
 import { pgDialect } from "../../src/dialect/pg.ts"
 import {
+  concat,
   dateDiff,
   highlight,
   jsonConcat,
@@ -54,6 +55,15 @@ beforeAll(async () => {
     ANALYZE many_docs;
   `)
 }, 60_000)
+
+it("concat() takes plain values of any type", async () => {
+  const rows = await connect()
+    .selectFrom("docs")
+    .select(({ docs }) => ({ text: concat("#", docs.id, " ", docs.body, 5) }))
+    .where(({ docs }) => docs.id.eq(4))
+    .many()
+  expect(rows).toEqual([{ text: "#4 no animal5" }])
+})
 
 describe("jsonb functions on PostgreSQL", () => {
   const ids = async (predicate: "contains" | "containedBy", value: unknown) => {
