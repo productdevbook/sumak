@@ -84,6 +84,11 @@ jobs:
           elif ! grep -q E404 "$RUNNER_TEMP/view.log"; then
             cat "$RUNNER_TEMP/view.log"
             exit 1
+          elif [ -z "$NODE_AUTH_TOKEN" ] &&
+            ! npm view sumak-codemod name > /dev/null 2> "$RUNNER_TEMP/view.log" &&
+            grep -q E404 "$RUNNER_TEMP/view.log"; then
+            echo "::notice::sumak-codemod is not on npm and there is no token: the owner publishes its first version by hand"
+            exit 0
           fi
           npm publish "./$file" --provenance --access public --tag "$tag"
         env:

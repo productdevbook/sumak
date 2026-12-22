@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest"
 import { parse } from "yaml"
 
 import { anchorOf, HEADINGS, linkTo } from "../../packages/codemod/src/headings.ts"
+import { CODEMOD_ON_NPM, userPages } from "../docs/pages.ts"
 
 interface Manifest {
   readonly name: string
@@ -37,6 +38,16 @@ describe("the package sumak-codemod", () => {
     expect(root.dependencies).toBeUndefined()
     expect(root.files.filter((name) => name.startsWith("packages"))).toEqual([])
     expect(root.devDependencies!["@babel/parser"]).toBe(own.dependencies!["@babel/parser"])
+  })
+})
+
+describe("the pages a user reads", () => {
+  const naming = [...userPages()].filter(([, text]) => text.includes("sumak-codemod"))
+
+  it("name the package only when it is on npm, and then give its command", () => {
+    expect(userPages().size).toBeGreaterThan(50)
+    if (CODEMOD_ON_NPM) expect(userPages().get("MIGRATION.md")).toContain("npx sumak-codemod 1.0")
+    else expect(naming.map(([path]) => path)).toEqual([])
   })
 })
 
