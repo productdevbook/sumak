@@ -103,7 +103,7 @@ export function scopeOf<T, D>(
 export function statementRefs(node: ASTNode): readonly Ref[] {
   switch (node.type) {
     case "select":
-      return [node.from, ...node.joins.map((j) => j.table)]
+      return node.joins.length === 0 ? [node.from] : [node.from, ...node.joins.map((j) => j.table)]
     case "update":
       return [node.table, node.from, ...node.joins.map((j) => j.table)]
     case "delete":

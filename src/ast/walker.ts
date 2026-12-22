@@ -98,22 +98,43 @@ export class ASTWalker {
     }
   }
 
+  /** `mapPreserve` without a function made for every list. */
+  protected visitExpressions(list: ExpressionNode[]): ExpressionNode[] {
+    let out: ExpressionNode[] | undefined
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i]!
+      const next = this.visitExpression(item)
+      if (next !== item) (out ??= list.slice())[i] = next
+    }
+    return out ?? list
+  }
+
+  protected visitOrders(list: OrderByNode[]): OrderByNode[] {
+    let out: OrderByNode[] | undefined
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i]!
+      const next = this.visitOrderBy(item)
+      if (next !== item) (out ??= list.slice())[i] = next
+    }
+    return out ?? list
+  }
+
   // ── Statement nodes ──────────────────────────────────────────────
 
   visitSelect(node: SelectNode): SelectNode {
-    const distinctOn = node.distinctOn
-      ? mapPreserve(node.distinctOn, (e) => this.visitExpression(e))
-      : node.distinctOn
-    const columns = mapPreserve(node.columns, (c) => this.visitExpression(c))
+    const distinctOn = node.distinctOn ? this.visitExpressions(node.distinctOn) : node.distinctOn
+    const columns = this.visitExpressions(node.columns)
     const from = node.from ? this.visitSelectFrom(node.from) : node.from
-    const joins = mapPreserve(node.joins, (j) => this.visitJoin(j))
+    const joins =
+      node.joins.length === 0 ? node.joins : mapPreserve(node.joins, (j) => this.visitJoin(j))
     const where = node.where ? this.visitExpression(node.where) : node.where
-    const groupBy = mapPreserve(node.groupBy, (g) => this.visitExpression(g))
+    const groupBy = this.visitExpressions(node.groupBy)
     const having = node.having ? this.visitExpression(node.having) : node.having
-    const orderBy = mapPreserve(node.orderBy, (o) => this.visitOrderBy(o))
+    const orderBy = this.visitOrders(node.orderBy)
     const limit = node.limit ? this.visitExpression(node.limit) : node.limit
     const offset = node.offset ? this.visitExpression(node.offset) : node.offset
-    const ctes = mapPreserve(node.ctes, (c) => this.visitCTE(c))
+    const ctes =
+      node.ctes.length === 0 ? node.ctes : mapPreserve(node.ctes, (c) => this.visitCTE(c))
     const setOp = node.setOp ? this.visitSelectSetOp(node.setOp, node.setOp.query) : node.setOp
     const windows = node.windows
       ? mapPreserve(node.windows, (w) => this.visitNamedWindow(w))
@@ -161,8 +182,8 @@ export class ASTWalker {
    * check short-circuits.
    */
   protected visitNamedWindow(w: NamedWindow): NamedWindow {
-    const partitionBy = mapPreserve(w.partitionBy, (p) => this.visitExpression(p))
-    const orderBy = mapPreserve(w.orderBy, (o) => this.visitOrderBy(o))
+    const partitionBy = this.visitExpressions(w.partitionBy)
+    const orderBy = this.visitOrders(w.orderBy)
     if (partitionBy === w.partitionBy && orderBy === w.orderBy) return w
     return { ...w, partitionBy, orderBy }
   }
@@ -183,9 +204,7 @@ export class ASTWalker {
       // Walk the per-row expressions so plugins / normalizers see
       // them. Keep identity-preserving: if no element changed we
       // return the original node.
-      const rows = mapPreserve(source.rows, (row) =>
-        mapPreserve(row, (e) => this.visitExpression(e)),
-      )
+      const rows = mapPreserve(source.rows, (row) => this.visitExpressions(row))
       return rows === source.rows ? source : { ...source, rows }
     }
     if (source.type === "table_function") return this.visitTableFunction(source)
@@ -193,7 +212,7 @@ export class ASTWalker {
   }
 
   protected visitTableFunction(source: TableFunctionNode): TableFunctionNode {
-    const args = mapPreserve(source.args, (a) => this.visitExpression(a))
+    const args = this.visitExpressions(source.args)
     return args === source.args ? source : { ...source, args }
   }
 
@@ -229,10 +248,8 @@ export class ASTWalker {
   visitInsert(node: InsertNode): InsertNode {
     const ctes = mapPreserve(node.ctes, (c) => this.visitCTE(c))
     const source = node.source ? this.visitSelect(node.source) : node.source
-    const values = mapPreserve(node.values, (row) =>
-      mapPreserve(row, (v) => this.visitExpression(v)),
-    )
-    const returning = mapPreserve(node.returning, (r) => this.visitExpression(r))
+    const values = mapPreserve(node.values, (row) => this.visitExpressions(row))
+    const returning = this.visitExpressions(node.returning)
     const onConflict = node.onConflict
       ? this.visitInsertOnConflict(node.onConflict)
       : node.onConflict
@@ -296,10 +313,8 @@ export class ASTWalker {
     const from = node.from ? this.visitSource(node.from) : node.from
     const joins = mapPreserve(node.joins, (j) => this.visitJoin(j))
     const where = node.where ? this.visitExpression(node.where) : node.where
-    const returning = mapPreserve(node.returning, (r) => this.visitExpression(r))
-    const orderBy = node.orderBy
-      ? mapPreserve(node.orderBy, (o) => this.visitOrderBy(o))
-      : node.orderBy
+    const returning = this.visitExpressions(node.returning)
+    const orderBy = node.orderBy ? this.visitOrders(node.orderBy) : node.orderBy
     const limit = node.limit ? this.visitExpression(node.limit) : node.limit
 
     if (
@@ -322,10 +337,8 @@ export class ASTWalker {
     const using = node.using ? this.visitSource(node.using) : node.using
     const joins = mapPreserve(node.joins, (j) => this.visitJoin(j))
     const where = node.where ? this.visitExpression(node.where) : node.where
-    const returning = mapPreserve(node.returning, (r) => this.visitExpression(r))
-    const orderBy = node.orderBy
-      ? mapPreserve(node.orderBy, (o) => this.visitOrderBy(o))
-      : node.orderBy
+    const returning = this.visitExpressions(node.returning)
+    const orderBy = node.orderBy ? this.visitOrders(node.orderBy) : node.orderBy
     const limit = node.limit ? this.visitExpression(node.limit) : node.limit
 
     if (
@@ -361,13 +374,13 @@ export class ASTWalker {
       }
       if (w.type === "not_matched") {
         const condition = w.condition ? this.visitExpression(w.condition) : w.condition
-        const values = mapPreserve(w.values, (v) => this.visitExpression(v))
+        const values = this.visitExpressions(w.values)
         if (condition === w.condition && values === w.values) return w
         return { ...w, condition, values }
       }
       return assertNever(w, "ASTWalker.visitMerge.when")
     })
-    const returning = mapPreserve(node.returning, (r) => this.visitExpression(r))
+    const returning = this.visitExpressions(node.returning)
 
     if (
       ctes === node.ctes &&
@@ -443,7 +456,7 @@ export class ASTWalker {
         return expr
       case "raw": {
         if (expr.exprs === undefined) return expr
-        const exprs = mapPreserve(expr.exprs, (e) => this.visitExpression(e))
+        const exprs = this.visitExpressions(expr.exprs)
         return exprs === expr.exprs ? expr : { ...expr, exprs }
       }
       case "binary_op": {
@@ -458,14 +471,10 @@ export class ASTWalker {
         return operand === expr.operand ? expr : { ...expr, operand }
       }
       case "function_call": {
-        const args = mapPreserve(expr.args, (a) => this.visitExpression(a))
+        const args = this.visitExpressions(expr.args)
         const filter = expr.filter ? this.visitExpression(expr.filter) : expr.filter
-        const orderBy = expr.orderBy
-          ? mapPreserve(expr.orderBy, (o) => this.visitOrderBy(o))
-          : expr.orderBy
-        const withinGroup = expr.withinGroup
-          ? mapPreserve(expr.withinGroup, (o) => this.visitOrderBy(o))
-          : expr.withinGroup
+        const orderBy = expr.orderBy ? this.visitOrders(expr.orderBy) : expr.orderBy
+        const withinGroup = expr.withinGroup ? this.visitOrders(expr.withinGroup) : expr.withinGroup
         if (
           args === expr.args &&
           filter === expr.filter &&
@@ -488,7 +497,7 @@ export class ASTWalker {
       case "in": {
         const e = this.visitExpression(expr.expr)
         const values = Array.isArray(expr.values)
-          ? mapPreserve(expr.values, (v) => this.visitExpression(v))
+          ? this.visitExpressions(expr.values)
           : this.visitSelect(expr.values)
         if (e === expr.expr && values === expr.values) return expr
         return { ...expr, expr: e, values }
@@ -528,13 +537,13 @@ export class ASTWalker {
         return e === expr.expr ? expr : { ...expr, expr: e }
       }
       case "array_expr": {
-        const elements = mapPreserve(expr.elements, (e) => this.visitExpression(e))
+        const elements = this.visitExpressions(expr.elements)
         return elements === expr.elements ? expr : { ...expr, elements }
       }
       case "window_function": {
         const fn = this.visitExpression(expr.fn) as FunctionCallNode
-        const partitionBy = mapPreserve(expr.partitionBy, (p) => this.visitExpression(p))
-        const orderBy = mapPreserve(expr.orderBy, (o) => this.visitOrderBy(o))
+        const partitionBy = this.visitExpressions(expr.partitionBy)
+        const orderBy = this.visitOrders(expr.orderBy)
         if (fn === expr.fn && partitionBy === expr.partitionBy && orderBy === expr.orderBy)
           return expr
         return { ...expr, fn, partitionBy, orderBy }
@@ -544,13 +553,13 @@ export class ASTWalker {
         return e === expr.expr ? expr : { ...expr, expr: e }
       }
       case "full_text_search": {
-        const columns = mapPreserve(expr.columns, (c) => this.visitExpression(c))
+        const columns = this.visitExpressions(expr.columns)
         const query = this.visitExpression(expr.query)
         if (columns === expr.columns && query === expr.query) return expr
         return { ...expr, columns, query }
       }
       case "tuple": {
-        const elements = mapPreserve(expr.elements, (e) => this.visitExpression(e))
+        const elements = this.visitExpressions(expr.elements)
         return elements === expr.elements ? expr : { ...expr, elements }
       }
       case "quantified": {
@@ -562,9 +571,7 @@ export class ASTWalker {
         return operand === expr.operand ? expr : { ...expr, operand }
       }
       case "grouping": {
-        const sets = mapPreserve(expr.sets, (set) =>
-          mapPreserve(set, (e) => this.visitExpression(e)),
-        )
+        const sets = mapPreserve(expr.sets, (set) => this.visitExpressions(set))
         return sets === expr.sets ? expr : { ...expr, sets }
       }
       case "date_interval": {
