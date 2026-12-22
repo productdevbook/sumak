@@ -1,4 +1,5 @@
 import type { ASTNode } from "../ast/nodes.ts"
+import { InvalidQueryError } from "../errors.ts"
 import type { PrintOptions } from "../printer/types.ts"
 import type { Codec } from "../schema/codec.ts"
 import type { CompiledQuery } from "../types.ts"
@@ -20,10 +21,31 @@ export class LateValue {
   }
 }
 
+/**
+ * A value that a statement whose text is kept takes from the context of each call. `from` must not
+ * close over the context of the call it is made in: the statement outlives it.
+ *
+ * @internal
+ */
+export class ContextValue extends LateValue {
+  readonly from: (context: unknown) => unknown
+
+  constructor(from: (context: unknown) => unknown) {
+    super(readWithoutContext)
+    this.from = from
+  }
+}
+
+function readWithoutContext(): never {
+  throw new InvalidQueryError("the text of a statement was run without the values of a call.")
+}
+
 /** How a compiled query wants its per-request values, filled in while the plugins run. */
 export interface Binding {
   /** Set when the SQL itself depends on the request, so every call has to compile again. */
   perCall: boolean
+  /** The text is kept for other calls: every value of the request has to be a `ContextValue`. */
+  readonly template?: boolean
 }
 
 /** `binding` is given by a query compiled once and called many times, and omitted otherwise. */

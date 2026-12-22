@@ -331,13 +331,14 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
   }
   assertCatalogDialect(config.schema.normalized, config.dialect.name)
   const plugins = adoptPlugins(config.schema, config.plugins ?? [])
+  const manager = new PluginManager(plugins)
   const given = config.dialect as Dialect<SQLDialect>
   const core: Core = {
     given,
     dialect: config.driver?.capabilities.integers === "safe" ? withBigintParams(given) : given,
     schema: config.schema,
     plugins,
-    manager: new PluginManager(plugins),
+    manager,
     hooks: new Hookable(),
     normalize:
       config.normalize === false
@@ -361,7 +362,7 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
     timeoutMs,
     errors: config.errors,
     columnKeys: (table, columns) => columnKeysOf(nameMapOf(config.schema), table, columns),
-    statements: new StatementCache(() => core.dialect.createPrinter()),
+    statements: new StatementCache(() => core.dialect.createPrinter(), manager),
   }
   for (const [name, handler] of Object.entries(config.hooks ?? {})) {
     if (handler) core.hooks.hook(name as HookName, handler as never)
@@ -384,10 +385,12 @@ function runSetup(core: Core, plugins: readonly SumakPlugin[]): void {
 }
 
 function rebuild(core: Core, plugins: readonly SumakPlugin[], hooks: Hookable): Core {
+  const manager = new PluginManager([...plugins])
   return {
     ...core,
     plugins,
-    manager: new PluginManager([...plugins]),
+    manager,
+    statements: new StatementCache(() => core.dialect.createPrinter(), manager),
     hooks,
     pluginOnQuery: [...core.pluginOnQuery],
     combinedOnQuery: undefined,
@@ -1194,9 +1197,11 @@ function resolveSoftDelete(core: Core, table: string) {
   return { column: cfg.column, flag: cfg.flag, start: cfg.start }
 }
 
-/** Whether a hook, a rule or a plugin may be handed the nodes of a statement. */
-function seesStatements(core: Core): boolean {
-  return core.optimize !== undefined || core.manager.rewrites() || core.hooks.hasCompileHooks()
+/** Whether a hook, a rule or a plugin that is not declared structural is handed the statements. */
+function seesStatements({ optimize, manager, hooks }: Core): boolean {
+  return (
+    optimize !== undefined || (manager.rewrites() && !manager.structural) || hooks.hasCompileHooks()
+  )
 }
 
 /** Everything before the printer: hooks, rules, plugins, normalisation and the schema's names. */
@@ -1244,10 +1249,15 @@ function compileBuilt(
 /** Compiles the statement of a builder, whose text is reused when nothing outside sumak sees it. */
 function compileKept(core: Core, draft: Draft): CompiledQuery {
   if (seesStatements(core)) return compileWith(core, deepFreeze(draft.node))
-  if (core.inList === "array" || inNestedStatement()) return compileWith(core, draft.node)
+  const { statements } = core
+  if (core.inList === "array" || inNestedStatement() || statements.owner !== core.manager) {
+    return compileWith(core, draft.node)
+  }
   core.assertAllowed?.(draft.raw)
-  return core.statements.compile(draft, (node, bound) =>
-    compileWith(core, node, undefined, undefined, bound),
+  return statements.compile(
+    draft,
+    (node, bound) => compileWith(core, node, bound?.binding, undefined, bound),
+    core.context,
   )
 }
 

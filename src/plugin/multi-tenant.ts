@@ -17,7 +17,7 @@ import { mapPreserve } from "../ast/walker.ts"
 import { isPlaceholder } from "../builder/compiled.ts"
 import { CrossTenantJoinError, RowScopeError, InvalidConfigError } from "../errors.ts"
 import { defaultKey } from "./bind.ts"
-import { currentBinding, currentContext, LateValue } from "./late-bound.ts"
+import { ContextValue, currentBinding, currentContext, LateValue } from "./late-bound.ts"
 import {
   deriveTable,
   keepsItself,
@@ -30,6 +30,7 @@ import {
   withSearchTables,
 } from "./row-scope.ts"
 import type { RowScope, SearchTables } from "./row-scope.ts"
+import { markStructural } from "./structural.ts"
 import { tableKey } from "./table-key.ts"
 import type { TableKeys } from "./table-key.ts"
 import type { PluginSchema, PluginTargets, PluginViews, SumakPlugin } from "./types.ts"
@@ -187,6 +188,7 @@ export class MultiTenantPlugin implements SumakPlugin {
       ? (config.tenantId as (context: unknown) => unknown)
       : () => config.tenantId
     this.strict = config.strict ?? false
+    if (new.target === MultiTenantPlugin) markStructural(this)
   }
 
   bind(schema: PluginSchema): SumakPlugin {
@@ -254,10 +256,16 @@ export class MultiTenantPlugin implements SumakPlugin {
 
   /** The id to bind for `table`: read now, or per call when a compiled query reuses the statement. */
   private tenantId(table: string): unknown {
+    if (currentBinding()?.template === true) return this.idOfEachCall(table)
     const context = currentContext()
     return this.perRequest && currentBinding()
       ? new LateValue(() => this.readId(table, context))
       : this.readId(table, context)
+  }
+
+  /** On its own, so that its closure does not hold the context `tenantId()` reads. */
+  private idOfEachCall(table: string): ContextValue {
+    return new ContextValue((context) => this.readId(table, context))
   }
 
   /**
@@ -265,6 +273,9 @@ export class MultiTenantPlugin implements SumakPlugin {
    * late-bound id that can only be told when the query is called, so the check moves there.
    */
   private ownTenant(table: string, expr: ExpressionNode, tenantId: unknown): ExpressionNode {
+    // The value is compared, so a kept text would have to compare it again: compile each call.
+    const binding = currentBinding()
+    if (binding?.template === true) binding.perCall = true
     const foreign = `it writes ${this.column} with something other than the current tenant id`
     if ((expr.type !== "param" && expr.type !== "literal") || isPlaceholder(expr.value)) {
       return this.refuse(table, foreign)

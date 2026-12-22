@@ -10,6 +10,7 @@ import type {
 } from "../ast/nodes.ts"
 import { defaultKey } from "./bind.ts"
 import { currentBinding, currentContext } from "./late-bound.ts"
+import { markStructural } from "./structural.ts"
 import { tableKey } from "./table-key.ts"
 import type { TableKeys } from "./table-key.ts"
 import type { PluginSchema, PluginTargets, SumakPlugin } from "./types.ts"
@@ -94,6 +95,8 @@ export class AuditTimestampPlugin implements SumakPlugin {
     this.getUserId = config.userId
     this.createdBy = config.createdBy ?? "created_by"
     this.updatedBy = config.updatedBy ?? "updated_by"
+    // Whether a statement has the columns of the user depends on what `userId` returns.
+    if (config.userId === undefined && new.target === AuditTimestampPlugin) markStructural(this)
   }
 
   bind(schema: PluginSchema): SumakPlugin {

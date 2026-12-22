@@ -3,19 +3,31 @@ import { describe, expect, it } from "vitest"
 
 import type { ASTNode } from "../../src/ast/nodes.ts"
 import { statementInfoOf } from "../../src/driver/statement.ts"
+import { multiTenant, queryLimit, softDelete } from "../../src/plugin/factories.ts"
 import type { SumakConfig } from "../../src/sumak.ts"
 import { sumak } from "../../src/sumak.ts"
 import { dialects } from "../query/fixture.ts"
 import { schema, statement, withOtherValues } from "./statements.ts"
 
 type Name = keyof typeof dialects
-type Options = Pick<SumakConfig<typeof schema>, "normalize" | "maxParameters" | "inList">
+type Options = Pick<
+  SumakConfig<typeof schema>,
+  "normalize" | "maxParameters" | "inList" | "plugins"
+>
+
+const tenant = multiTenant({
+  tables: ["posts"],
+  column: "userId",
+  tenantId: (context: { tenant: number }) => context.tenant,
+})
 
 const OPTIONS: readonly Options[] = [
   {},
   { normalize: false },
   { maxParameters: 3 },
   { inList: "array" },
+  { plugins: [tenant] },
+  { plugins: [tenant, softDelete({ tables: ["users"], column: "seenAt" }), queryLimit()] },
 ]
 
 /** An instance, and how many statements it has printed. */
@@ -34,7 +46,12 @@ function instance(name: Name, options: Options) {
 }
 
 /** Everything a caller can see of a compile, or the error it threw. */
-function outcome({ db }: ReturnType<typeof instance>, node: ASTNode): unknown {
+function outcome(
+  { db: given }: ReturnType<typeof instance>,
+  node: ASTNode,
+  context: { readonly tenant: number },
+): unknown {
+  const db = given.withContext(context)
   try {
     const query = db.internals().ctx.compile(node)
     const info = statementInfoOf(query)
@@ -66,14 +83,15 @@ describe.each(Object.keys(dialects) as Name[])("statements an instance has seen 
             for (const node of nodes) {
               const given = withOtherValues(node, call)
               const before = warm.printed()
-              const got = outcome(warm, given)
+              const context = { tenant: 1000 + call }
+              const got = outcome(warm, given, context)
               if (warm.printed() === before && "query" in (got as object)) reused++
-              expect(got).toEqual(outcome(instance(name, options), given))
+              expect(got).toEqual(outcome(instance(name, options), given, context))
             }
           }
         },
       ),
-      { numRuns: 150 },
+      { numRuns: 200 },
     )
     expect(reused).toBeGreaterThan(100)
   })
