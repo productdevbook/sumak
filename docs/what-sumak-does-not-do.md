@@ -7,12 +7,12 @@ Read this before you choose sumak. Every item links to the test or the benchmark
 - **No entities.** A row is a plain object: there is nothing to save, no change tracking and no lazy loading. [a row is a plain object that is read again by every call](../test/docs/limits.test.ts)
 - **No nested writes.** `relations` are for reading. `insertInto()` writes one table, and a key that is not a column of it throws. [an insert writes one table](../test/docs/limits.test.ts)
 - **No cache.** The same query twice is two statements. [a row is a plain object that is read again by every call](../test/docs/limits.test.ts)
-- **No retry of a statement.** A failed one is sent once. `retry` is an option of `db.transaction()`. [a failed statement is not sent again](../test/docs/limits.test.ts)
+- **No retry of a statement.** A failed one is sent once; `retry` is an option of `db.transaction()`. [a failed statement is not sent again](../test/docs/limits.test.ts). The one exception is a compiled query on `pg` whose prepared plan no longer fits a changed table. [outside a transaction is dropped and the statement sent again, once](../test/drivers/pg-named.test.ts)
 - **No check of rows at run time,** unless you ask for it with `.validateWith()`. The types come from your schema. Text in a column that you declared as `integer()` comes back as text; only a column that sumak has to convert, such as a timestamp, throws. [a row that does not fit the schema is returned as it is](../test/docs/limits.test.ts)
 
 ## What a database lacks is not imitated everywhere
 
-- MySQL has no `RETURNING`, and sumak sends no second query for it. `.exec()` returns `insertId` there. [RETURNING / OUTPUT does not compile on MySQL](../test/query/write-gates.test.ts)
+- MySQL has no `RETURNING`, and sumak sends no second query for it. `.exec()` returns `insertId` there. [RETURNING / OUTPUT does not compile on MySQL](../test/query/write-gates.test.ts), [mysql2 reports the OK packet's insertId](../test/query/insert-id.test.ts)
 - `mergeInto()` works on PostgreSQL and SQL Server only. [MERGE is rejected on MySQL and SQLite](../test/audit17-regressions.test.ts)
 - D1 and Neon over HTTP have no interactive transactions; `db.batch()` is what is atomic there. [a transaction, and names db.batch() instead](../test/drivers/neon-http.test.ts), [what d1Driver refuses at the call](../test/drivers/d1.test.ts)
 - Some clients cannot stop a statement that runs, so a time limit on one is refused. [timeoutMs is refused on a statement](../test/drivers/libsql.test.ts)
@@ -23,7 +23,7 @@ The [dialect matrix](./dialect-matrix.md) has every feature for every database.
 
 - `multiTenant`, `caslAuthz` and `softDelete` add no filter to `db.raw`. [raw SQL is sent without the filter of a plugin](../test/docs/limits.test.ts)
 - They add none to a graph table either. [a graph table has no filter of a plugin](../test/docs/limits.test.ts)
-- `caslAuthz` checks no INSERT. [is not checked by caslAuthz, which checks no INSERT](../test/query/copy-into.test.ts)
+- `caslAuthz` does not check the rows of an INSERT or of `copyInto()`. [a plain INSERT is untouched, as documented](../test/plugin/casl-isolation.test.ts), [is not checked by caslAuthz, which checks no INSERT](../test/query/copy-into.test.ts)
 - `softDelete` does not turn `deleteFrom()` into an UPDATE; call `db.softDelete()`. [DELETE is NOT rewritten — hard delete stays hard](../test/plugin/soft-delete.test.ts)
 - A hook is called for the whole statement, not for its subqueries, so it is no place for a tenant filter. [a hook is not called for a subquery](../test/docs/limits.test.ts)
 

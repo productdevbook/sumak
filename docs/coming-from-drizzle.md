@@ -243,7 +243,7 @@ sumak migrate plan --check             # exits 2 while something differs
 sumak migrate baseline
 ```
 
-- The new file exports `tables` for a database with tables only; give it to `defineSchema({ tables })`. Otherwise it exports the finished `schema`.
+- The new file exports the finished `schema` when the columns are in snake_case or the database has more than tables, such as an enum or a view. Otherwise it exports `tables`; give that to `defineSchema({ tables })`.
 - Drizzle keeps its history in the table `__drizzle_migrations`. On PostgreSQL that is in the schema `drizzle`, which sumak does not read. On MySQL and SQLite it stands among your tables: put it in `migrate.exclude` and `introspect.exclude` of the [config](./cli.md#options-and-flags).
 - Your old files stay as they are, for the record. sumak does not read them.
 

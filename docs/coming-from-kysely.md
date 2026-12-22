@@ -259,14 +259,14 @@ In sumak you change the schema, `bio: text()` in this case, and `sumak migrate g
 ALTER TABLE "users" ADD COLUMN "bio" text;
 ```
 
-| Kysely                       | sumak                                  | What it does                              |
-| ---------------------------- | -------------------------------------- | ----------------------------------------- |
-| `kysely migrate make <name>` | `sumak migrate generate --name <name>` | adds a migration file                     |
-| `kysely migrate latest`      | `sumak migrate up`                     | applies every file that is still to apply |
-| `kysely migrate list`        | `sumak migrate status`                 | lists the files and their state           |
-| `kysely migrate down`        | none                                   | undoes a migration                        |
-| `new Migrator({ provider })` | `createMigrator(db, { files })`        | applies the files from a program          |
-| `db.schema.createTable()`    | `ddl(db)` of `sumak/ddl`               | builds one DDL statement                  |
+| Kysely                           | sumak                                  | What it does                              |
+| -------------------------------- | -------------------------------------- | ----------------------------------------- |
+| `kysely migrate make <name>`     | `sumak migrate generate --name <name>` | adds a migration file                     |
+| `kysely migrate latest`          | `sumak migrate up`                     | applies every file that is still to apply |
+| `kysely migrate list`            | `sumak migrate status`                 | lists the files and their state           |
+| `kysely migrate down`            | none                                   | undoes a migration                        |
+| `new Migrator({ db, provider })` | `createMigrator(db, { files })`        | applies the files from a program          |
+| `db.schema.createTable()`        | `ddl(db)` of `sumak/ddl`               | builds one DDL statement                  |
 
 The commands of the first column are those of [kysely-ctl](https://github.com/kysely-org/kysely-ctl).
 
@@ -292,7 +292,7 @@ sumak migrate baseline
 ```
 
 - Kysely keeps its history in the tables `kysely_migration` and `kysely_migration_lock`. Put both in `migrate.exclude` and `introspect.exclude` of the [config](./cli.md#options-and-flags) before the second command.
-- The new file exports `tables` for a database with tables only; give it to `defineSchema({ tables })`. Otherwise it exports the finished `schema`.
+- The new file exports the finished `schema` when the columns are in snake_case or the database has more than tables, such as an enum or a view. Otherwise it exports `tables`; give that to `defineSchema({ tables })`.
 
 ## Prepared statements
 
