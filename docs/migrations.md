@@ -138,17 +138,17 @@ for (const f of lintPlan(plan, { dialect: db.dialect })) {
 
 A finding has `code`, `severity`, `step` (the position in `plan.steps`), `table`, `column`, `message` and `safe`.
 
-| `code`                 | What the step does                                                | Database   |
-| ---------------------- | ----------------------------------------------------------------- | ---------- |
-| `set-not-null`         | makes a column NOT NULL and reads every row under a lock          | all        |
-| `narrow-type`          | changes a column to a type that holds less                        | all        |
-| `table-rewrite`        | writes every row again                                            | all        |
-| `index-not-concurrent` | builds an index while writes wait                                 | PostgreSQL |
-| `fk-not-valid`         | adds a foreign key and checks every row under a lock              | PostgreSQL |
-| `check-not-valid`      | adds a CHECK and checks every row under a lock                    | PostgreSQL |
-| `add-unique`           | adds a unique key, which fails on duplicates                      | all        |
-| `rename-candidate`     | drops one column and adds another: a rename would keep the values | all        |
-| `drop-index`           | drops an index queries may use; its `severity` is `"info"`        | all        |
+| `code`                 | What the step does                                                      | Database   |
+| ---------------------- | ----------------------------------------------------------------------- | ---------- |
+| `set-not-null`         | makes a column NOT NULL and reads every row under a lock                | all        |
+| `narrow-type`          | changes a column to a type that holds less                              | all        |
+| `table-rewrite`        | writes every row again, or the indexes of a column with a new collation | all        |
+| `index-not-concurrent` | builds an index while writes wait                                       | PostgreSQL |
+| `fk-not-valid`         | adds a foreign key and checks every row under a lock                    | PostgreSQL |
+| `check-not-valid`      | adds a CHECK and checks every row under a lock                          | PostgreSQL |
+| `add-unique`           | adds a unique key, which fails on duplicates                            | all        |
+| `rename-candidate`     | drops one column and adds another: a rename would keep the values       | all        |
+| `drop-index`           | drops an index queries may use; its `severity` is `"info"`              | all        |
 
 ## Constraints without a long lock: `safe`
 
@@ -241,7 +241,7 @@ ALTER TABLE "__sumak_new_items" RENAME TO "items"
 ```
 
 - NOT NULL and CHECK changes rebuild too, unless the dialect is `sqliteDialect({ version: "3.53" })` or later. `typeMigrations` and `backfill` give the expression a column is copied with.
-- Plan from [`readLiveSchema()`](./cli.md#reading-the-live-schema-from-code): it carries triggers and AUTOINCREMENT over. A run that would lose a column, an index, a trigger, AUTOINCREMENT or a DEFERRABLE, ON CONFLICT or COLLATE clause stops and rolls back.
+- Plan from [`readLiveSchema()`](./cli.md#reading-the-live-schema-from-code): it carries triggers, AUTOINCREMENT, collations and the deferral of foreign keys over. A run that would lose a column, an index, a trigger, AUTOINCREMENT or a DEFERRABLE, ON CONFLICT or COLLATE clause stops and rolls back.
 - A run that would lose a foreign key neither schema has throws `InvalidMigrationPlanError` with the name of the key and rolls back. Plan from `readLiveSchema()`, or declare the key in both schemas. In a migration file a [header](./migration-files.md#headers-of-a-file) lets the key go.
 - `foreign_keys` is off during the run, so the rows of cascading children stay, and `PRAGMA foreign_key_check` has to come back empty before the commit. The run therefore needs its own transaction: it cannot be inside `db.transaction()` while foreign keys are on, nor use `transaction: false`.
 - It is destructive only when a column is dropped or a type narrows.

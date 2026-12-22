@@ -40,6 +40,9 @@ export async function introspectMssql(
        sc.precision AS type_precision, sc.scale AS type_scale,
        cc.definition AS computed, cc.is_persisted,
        sc.is_identity,
+       CASE WHEN sc.is_computed = 0
+             AND sc.collation_name <> CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS nvarchar(128))
+            THEN sc.collation_name END AS own_collation,
        CAST(ic.seed_value AS varchar(40)) AS seed_value,
        CAST(ic.increment_value AS varchar(40)) AS increment_value
      FROM INFORMATION_SCHEMA.COLUMNS c
@@ -66,6 +69,7 @@ export async function introspectMssql(
     computed?: string | null
     is_persisted?: boolean | 0 | 1 | null
     is_identity: 0 | 1
+    own_collation?: string | null
     seed_value: string | null
     increment_value: string | null
   }[]
@@ -252,6 +256,7 @@ export async function introspectMssql(
       name: row.COLUMN_NAME,
       ...mssqlColumnType({ ...row, is_identity: identity === undefined ? row.is_identity : 0 }),
       ...(identity === undefined ? {} : { identity }),
+      ...(row.own_collation ? { collation: row.own_collation } : {}),
       // SQL Server takes NOT NULL on a computed column only when it is PERSISTED.
       nullable: row.IS_NULLABLE === "YES" || (Boolean(row.computed) && !row.is_persisted),
       isPrimaryKey: pkSet.has(pkKey) && (pkByTable.get(row.TABLE_NAME)?.columns.length ?? 0) === 1,

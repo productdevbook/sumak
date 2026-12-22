@@ -32,9 +32,9 @@ import type { SequenceDef } from "./sequence.ts"
 import { checkSqliteOptions, withEnumValues } from "./table-checks.ts"
 import { joinTableKey, splitTableKey } from "./table-key.ts"
 import { isTableDefinition, markNormalized, normalizeTableEntry } from "./table.ts"
-import type { NormalizedTable } from "./table.ts"
+import type { IndexDef, NormalizedTable } from "./table.ts"
 import { MaterializedView, RawView, typedPolicy, typedTrigger } from "./typed-ddl.ts"
-import type { TypedPolicy, TypedTrigger } from "./typed-ddl.ts"
+import type { MaterializedOptions, TypedPolicy, TypedTrigger } from "./typed-ddl.ts"
 
 export interface SchemaInput<
   T extends TablesConfig = TablesConfig,
@@ -115,8 +115,29 @@ type Readable<T extends TablesConfig, V> = DbOf<T> & V
 export interface ViewContext<D, F> {
   /** Select from the tables and the views defined so far; a defined function is `db.fn.name(...)`. */
   readonly db: SchemaRoot<D, F, SQLDialect, never>
-  /** Marks a view as materialized (PostgreSQL). `withData: false` creates it empty. */
-  materialized<R>(query: RowSource<R>, options?: { withData?: boolean }): MaterializedView<R>
+  /**
+   * Marks a view as materialized (PostgreSQL). `withData: false` creates it empty. `indexes` are
+   * created after the view, on its own columns; `REFRESH MATERIALIZED VIEW CONCURRENTLY` needs a
+   * unique one. A migration adds, changes and drops the listed indexes without a rebuild of the
+   * view. When the option is left out, a plan against a live database leaves the indexes of the view.
+   *
+   * ```ts
+   * import { defineSchema, integer, serial } from "sumak"
+   *
+   * defineSchema({ tables: { posts: { id: serial().primaryKey(), userId: integer() } } }).views(
+   *   ({ db, materialized }) => ({
+   *     authors: materialized(db.selectFrom("posts").select("userId").distinct(), {
+   *       indexes: [{ name: "authors_user", columns: ["userId"], unique: true }],
+   *     }),
+   *   }),
+   * )
+   * // CREATE UNIQUE INDEX "authors_user" ON "authors" ("userId")
+   * ```
+   */
+  materialized<R>(
+    query: RowSource<R> | RawView<R>,
+    options?: MaterializedOptions<NoInfer<R>>,
+  ): MaterializedView<R>
   /** A view written as `sql\`...\``, for a definition read from a database. Its rows are `R`; the text cannot say. */
   fromSql<R = Record<string, unknown>>(query: ExpressionLike<unknown>): RawView<R>
 }
@@ -298,19 +319,36 @@ function viewNode(name: string, entry: ViewEntry): CreateViewNode {
     return Object.freeze({ type: "create_view", name, asRaw: entry.node })
   }
   const materialized = entry instanceof MaterializedView
-  const query: RowSource<unknown> = materialized ? entry.query : entry
+  const query: RowSource<unknown> | RawView<unknown> = materialized ? entry.query : entry
+  if (materialized && query instanceof RawView) {
+    return materializedNode(name, entry, { asRaw: query.node })
+  }
   if (typeof (query as { build?: unknown }).build !== "function") {
     throw new InvalidSchemaError(
       `defineSchema: view "${name}" must be a query (db.selectFrom(...)...) or materialized(query)`,
     )
   }
-  const select: SelectNode = new InlineValues(name).visitSelect(query.build())
-  const node: CreateViewNode = { type: "create_view", name, asSelect: select }
-  if (materialized) {
-    node.materialized = true
-    if (!entry.withData) node.withData = false
-  }
-  return Object.freeze(node)
+  const select: SelectNode = new InlineValues(name).visitSelect(
+    (query as RowSource<unknown>).build(),
+  )
+  return materialized
+    ? materializedNode(name, entry, { asSelect: select })
+    : Object.freeze({ type: "create_view", name, asSelect: select })
+}
+
+function materializedNode(
+  name: string,
+  { withData, indexes }: MaterializedView<any>,
+  query: Pick<CreateViewNode, "asSelect" | "asRaw">,
+): CreateViewNode {
+  return Object.freeze({
+    type: "create_view",
+    name,
+    ...query,
+    materialized: true,
+    ...(withData ? {} : { withData }),
+    ...(indexes === undefined ? {} : { indexes }),
+  })
 }
 
 function enumsOf(input: SchemaInput<any>["enums"]): Record<string, readonly string[]> {
@@ -393,13 +431,7 @@ function checkTables(
     }
     for (const index of table.indexes ?? []) {
       const where = `index "${index.name}" of "${tableName}"`
-      for (const c of index.columns) {
-        if (typeof c !== "string" && (c.column === undefined) === (c.expression === undefined)) {
-          throw new InvalidSchemaError(
-            `defineSchema: an entry of ${where} needs exactly one of column and expression`,
-          )
-        }
-      }
+      checkIndexEntries(where, index)
       own(
         where,
         tableName,
@@ -412,7 +444,35 @@ function checkTables(
   }
 }
 
+function checkIndexEntries(where: string, index: IndexDef): void {
+  for (const c of index.columns) {
+    if (typeof c !== "string" && (c.column === undefined) === (c.expression === undefined)) {
+      throw new InvalidSchemaError(
+        `defineSchema: an entry of ${where} needs exactly one of column and expression`,
+      )
+    }
+  }
+}
+
+function checkViewIndexes(name: string, { indexes, materialized }: CreateViewNode): void {
+  if (indexes === undefined) return
+  if (!materialized) {
+    throw new InvalidSchemaError(
+      `defineSchema: view "${name}" has indexes, which only a materialized view can have`,
+    )
+  }
+  const names = new Set<string>()
+  for (const index of indexes) {
+    const where = `index "${index.name}" of "${name}"`
+    if (names.has(index.name))
+      throw new InvalidSchemaError(`defineSchema: ${where} is listed twice`)
+    names.add(index.name)
+    checkIndexEntries(where, index)
+  }
+}
+
 function withView(state: State, name: string, node: CreateViewNode, typed: boolean): State {
+  checkViewIndexes(name, node)
   if (typed && name in state.normalized) {
     throw new InvalidSchemaError(`defineSchema: view "${name}" has the name of a table`)
   }
@@ -669,7 +729,7 @@ class SchemaImpl {
   views(define: (context: ViewContext<any, any>) => Record<string, ViewEntry>): SchemaImpl {
     const entries = define({
       db: this.#root(),
-      materialized: (query, options) => new MaterializedView(query, options?.withData !== false),
+      materialized: (query, options) => new MaterializedView(query, options),
       fromSql: (query) => {
         const node = (query as { node?: ExpressionNode }).node
         if (node?.type !== "raw") {

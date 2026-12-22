@@ -519,28 +519,38 @@ describe("a rebuild that would lose values", () => {
     )
   })
 
-  it("rolls back when a copied column would lose its collation", async () => {
+  it("keeps the collation of a copied column, which the schema does not mention", async () => {
     raw.exec("CREATE TABLE t (id integer PRIMARY KEY NOT NULL, email text COLLATE NOCASE, n text)")
     raw.exec("INSERT INTO t VALUES (1, 'A@x', 'n')")
-    await expect(push({ t: { id, email: text(), n: text().unique() } })).rejects.toThrow(
-      'column "email" of "t" would lose COLLATE NOCASE',
-    )
+    const next = { t: { id, email: text(), n: text().unique() } }
+    await push(next)
+    const [table] = await query("SELECT sql FROM sqlite_master WHERE name = 't'")
+    expect(table!.sql).toContain('"email" text COLLATE "NOCASE"')
+    expect(await statements(next)).toEqual([])
     expect(await query("SELECT id FROM t WHERE email = 'a@X'")).toEqual([{ id: 1 }])
     await expectClean()
   })
 
   it.each([
-    [
-      "p_id integer REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED, n text",
-      'column "p_id" of "t" would lose DEFERRABLE INITIALLY DEFERRED',
-    ],
+    ["p_id integer REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED", "INITIALLY DEFERRED"],
+    ["p_id integer, FOREIGN KEY (p_id) REFERENCES p(id) DEFERRABLE", ""],
+  ])("keeps the deferral of %j, which the schema does not mention", async (columns, clause) => {
+    raw.exec("CREATE TABLE p (id integer PRIMARY KEY NOT NULL)")
+    raw.exec(`CREATE TABLE t (id integer PRIMARY KEY NOT NULL, ${columns})`)
+    const t = { id, p_id: integer().references("p", "id").notNull() }
+    await push({ p: { id }, t })
+    const [table] = await query("SELECT sql FROM sqlite_master WHERE name = 't'")
+    expect(String(table!.sql)).toContain(
+      `REFERENCES "p"("id") DEFERRABLE${clause === "" ? "" : ` ${clause}`}`,
+    )
+    expect(await statements({ p: { id }, t })).toEqual([])
+    await expectClean()
+  })
+
+  it.each([
     [
       "p_id integer REFERENCES p(id), n text UNIQUE ON CONFLICT REPLACE",
       'column "n" of "t" would lose ON CONFLICT REPLACE',
-    ],
-    [
-      "p_id integer, n text, FOREIGN KEY (p_id) REFERENCES p(id) DEFERRABLE",
-      'constraint FOREIGN KEY (p_id) REFERENCES p(id) DEFERRABLE of "t" would lose DEFERRABLE',
     ],
   ])("rolls back when a table of %j would lose a clause", async (columns, message) => {
     raw.exec("CREATE TABLE p (id integer PRIMARY KEY NOT NULL)")

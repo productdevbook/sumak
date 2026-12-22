@@ -113,6 +113,38 @@ await applyMigration(shopLive, {}, catalog) // create everything
 
 `defineSchema` throws for: an enum listed twice or with duplicate values; a view with the name of a table; a duplicate function (same schema, name and input argument types; overloads differ), trigger (table and name) or policy (table and name); an `rls` table not in `tables`; a policy on a table without an `rls` entry (it would have no effect). A view's query cannot hold a bound value: use literals through `sql`.
 
+## Indexes on a materialized view
+
+`materialized(query, { indexes })` takes the indexes of a PostgreSQL materialized view. Their columns are those of the view's row, and an entry is what `indexes` of a table takes.
+
+```ts
+import { defineSchema, integer, sumak } from "sumak"
+import { planMigration } from "sumak/migrate"
+import { pgDialect } from "sumak/pg"
+
+const stats = defineSchema({
+  tables: { posts: { id: integer().primaryKey(), userId: integer().notNull() } },
+}).views(({ db, materialized }) => ({
+  authors: materialized(db.selectFrom("posts").distinct().select("userId"), {
+    indexes: [{ name: "authors_user", columns: ["userId"], unique: true }],
+  }),
+}))
+
+planMigration(sumak({ dialect: pgDialect(), schema: stats }), {}, stats)
+```
+
+The plan creates the table, and then:
+
+```sql
+CREATE MATERIALIZED VIEW "authors" AS SELECT DISTINCT "userId" FROM "posts"
+CREATE UNIQUE INDEX "authors_user" ON "authors" ("userId")
+```
+
+- `REFRESH MATERIALIZED VIEW CONCURRENTLY` needs a unique index like this one.
+- A later plan adds, changes or drops an index without a rebuild of the view. A drop needs `allowDestructive`. `concurrently` and [`concurrentIndexes`](./migrations.md#concurrent-indexes) apply to a view that exists.
+- Without `indexes` a live view keeps the ones it has; `indexes: []` says it has none.
+- `indexes` on a view that is not materialized throws `InvalidSchemaError`.
+
 ## What a diff does
 
 - **Enums.** New values become `ALTER TYPE … ADD VALUE`, in position. Removing or reordering a value throws `EnumMigrationError`, unless `enumRebuild: true` is given with `allowDestructive: true`: then the type is created anew and every column is cast to it. A row that holds a removed value, or a view or policy on the column, fails the plan, and everything rolls back. A removed enum is dropped, and refused while a column of the target schema still uses it.

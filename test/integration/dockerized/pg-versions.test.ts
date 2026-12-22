@@ -140,6 +140,10 @@ const PROBES: Record<string, Probe> = {
   INDEX_COLLATE: index('(name COLLATE "C")'),
   INDEX_METHOD: index("USING hash (n)"),
   EXCLUDE_CONSTRAINTS: one("CREATE TABLE pgv_ex (r int4range, EXCLUDE USING gist (r WITH &&))"),
+  DEFERRABLE_FOREIGN_KEYS: one(
+    `CREATE TABLE pgv_fk (id int REFERENCES ${items} (id) DEFERRABLE INITIALLY DEFERRED)`,
+  ),
+  DEFERRABLE_UNIQUE: one("CREATE TABLE pgv_uq (id int UNIQUE DEFERRABLE INITIALLY DEFERRED)"),
   CASCADE_DROP: one("DROP TABLE pgv_other CASCADE"),
   OBJECT_COMMENTS: one(`COMMENT ON TABLE ${items} IS 'x'`),
   SEQUENCES: one("CREATE SEQUENCE pgv_seq"),

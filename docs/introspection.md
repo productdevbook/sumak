@@ -31,6 +31,7 @@ Per-dialect entry points: `introspectPg`, `introspectMysql`, `introspectSqlite`,
 - Identity columns: PostgreSQL `GENERATED ALWAYS` or `BY DEFAULT AS IDENTITY` is written as `generatedAlwaysAsIdentity()` or `generatedByDefaultAsIdentity()`. A SQL Server `IDENTITY` with a seed or increment other than 1, or on `smallint`, is `generatedAlwaysAsIdentity({ startWith, incrementBy })`; `IDENTITY(1,1)` on `int` and `bigint` stays `serial()`.
 - PostgreSQL arrays as `.array(n)`, and the factories of `sumak/pg` imported from there. A type that no factory prints exactly (PostgreSQL `money` or `time(3)`, MySQL `datetime(3)` or `timestamp`, SQL Server `varchar(n)`) is written as a `customType` declared at the top of the file.
 - Column types of MySQL, SQLite and SQL Server: `tinyint`, `mediumint`, `decimal(p, s)`, `nvarchar(n)`, `datetime2`, `money` and `blob` are written with their own factories. MySQL `datetime(6)` is `timestamp()`.
+- Collations other than the default as `.collate()`, deferrable foreign keys (PostgreSQL, SQLite) and unique keys (PostgreSQL) with their `deferrable`, and MySQL `ON UPDATE CURRENT_TIMESTAMP` as `.onUpdateNow()`.
 - A MySQL `ENUM`, and on PostgreSQL and SQLite a CHECK named `<table>_<column>_check` that holds a text column to a list of values, is `text().oneOf([...])`.
 
 ## Choosing what is read
@@ -70,4 +71,6 @@ const code = generateSchemaCode(found, {
 
 `introspectPg` also returns `enums`, `views`, `functions`, `triggers`, `rls` and `policies` (objects owned by an extension are skipped, views come in dependency order). When any exist, `generateSchemaCode` emits a `defineSchema({ … })` module with the chained `.functions()`, `.views()`, `.triggers()`, `.rls()` and `.policies()` calls, and enum columns become `<enum>.column()`. Tables-only output stays a plain schema. View queries, function bodies, trigger `WHEN` and policy `USING` / `WITH CHECK` are the SQL text the catalog reports, written with `fromSql`, `.rawBody()` and `sql` templates; plpgsql is not turned back into the typed builder.
 
-Not recovered: materialized views and view options, languages other than `sql` and `plpgsql`, procedures, aggregates, `RETURNS TABLE`, function `SET` / cost / leakproof, trigger enabled state, constraint triggers, enums outside the schema, roles you did not ask for. A policy on a table without RLS is emitted as a TODO comment.
+Materialized views come with their indexes, as `materialized(fromSql(…), { indexes })`.
+
+Not recovered: view options, languages other than `sql` and `plpgsql`, procedures, aggregates, `RETURNS TABLE`, function `SET` / cost / leakproof, trigger enabled state, constraint triggers, enums outside the schema, roles you did not ask for. A policy on a table without RLS is emitted as a TODO comment.

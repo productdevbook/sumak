@@ -187,6 +187,7 @@ async function introspectNamespace(
        pa.formatted,
        pa.stored_kind,
        pa.comment,
+       pa.collation,
        pa.owns_sequence,
        c.generation_expression,
        c.identity_generation,
@@ -196,6 +197,8 @@ async function introspectNamespace(
      LEFT JOIN (
        SELECT cl.relname, a.attname, a.attndims, format_type(a.atttypid, a.atttypmod) AS formatted,
               a.attgenerated::text AS stored_kind, col_description(cl.oid, a.attnum) AS comment,
+              (SELECT co.collname FROM pg_collation co JOIN pg_type ty ON ty.oid = a.atttypid
+                WHERE co.oid = a.attcollation AND co.oid <> ty.typcollation) AS collation,
               EXISTS (SELECT 1 FROM pg_depend sd JOIN pg_class sq ON sq.oid = sd.objid AND sq.relkind = 'S'
                        WHERE sd.classid = 'pg_class'::regclass AND sd.refclassid = 'pg_class'::regclass
                          AND sd.refobjid = cl.oid AND sd.refobjsubid = a.attnum AND sd.deptype = 'a') AS owns_sequence
@@ -222,6 +225,7 @@ async function introspectNamespace(
     formatted: string | null
     stored_kind: string | null
     comment: string | null
+    collation?: string | null
     owns_sequence: boolean | null
     generation_expression: string | null
     identity_generation: "ALWAYS" | "BY DEFAULT" | null
@@ -234,6 +238,11 @@ async function introspectNamespace(
   for (const x of keys.excluded) {
     warnings.push(
       `exclusion constraint "${x.name}" on "${target(schema, x.table)}" is left out: declare it in the table constraints`,
+    )
+  }
+  for (const x of keys.deferrablePrimary) {
+    warnings.push(
+      `primary key "${x.name}" on "${target(schema, x.table)}" is DEFERRABLE, which a schema cannot declare`,
     )
   }
 
@@ -301,7 +310,7 @@ async function introspectNamespace(
      JOIN pg_namespace n ON n.oid = t.relnamespace
      JOIN pg_am am ON am.oid = i.relam
      LEFT JOIN pg_constraint con ON con.conindid = i.oid AND con.contype IN ('p', 'u', 'x')
-     WHERE n.nspname = $1 AND con.oid IS NULL AND t.relkind IN ('r', 'p')
+     WHERE n.nspname = $1 AND con.oid IS NULL AND t.relkind IN ('r', 'p', 'm')
        AND ${notExtensionOwned("pg_class", "t.oid")}
      ORDER BY t.relname, i.relname`,
     [schema],
@@ -324,7 +333,14 @@ async function introspectNamespace(
     indexesByTable.get(r.table_name)!.push(idx)
   }
 
-  const objects = await introspectPgObjects(driver, schema, defaultNamespace)
+  const read = await introspectPgObjects(driver, schema, defaultNamespace, { materialized: true })
+  const objects = {
+    ...read,
+    views: read.views.map((v) => {
+      const indexes = v.materialized ? indexesByTable.get(v.name) : undefined
+      return indexes === undefined ? v : { ...v, indexes }
+    }),
+  }
   const enumNames = new Set(objects.enums.map((e) => e.name))
 
   const byTable = new Map<string, IntrospectedColumn[]>()
@@ -361,6 +377,7 @@ async function introspectNamespace(
       isPrimaryKey: table?.primaryKey?.columns.includes(row.column_name) ?? false,
       isUnique: unique !== undefined,
       ...(unique?.nullsNotDistinct ? { uniqueNullsNotDistinct: true } : {}),
+      ...(unique?.deferrable === undefined ? {} : { uniqueDeferrable: unique.deferrable }),
       defaultExpression: row.column_default ?? undefined,
       ...(row.column_default === null ? {} : { defaultSql: row.column_default }),
       ...(row.generation_expression === null
@@ -371,6 +388,7 @@ async function introspectNamespace(
               stored: row.stored_kind !== "v",
             },
           }),
+      ...(row.collation ? { collation: row.collation } : {}),
       ...(row.comment === null || row.comment === undefined ? {} : { comment: row.comment }),
       ...(row.identity_generation === null
         ? {}
@@ -392,6 +410,7 @@ async function introspectNamespace(
             column: fk.references.columns[0]!,
             onDelete: fk.onDelete,
             onUpdate: fk.onUpdate,
+            ...(fk.deferrable === undefined ? {} : { deferrable: fk.deferrable }),
           }
         : undefined,
     }
@@ -428,13 +447,19 @@ async function introspectNamespace(
 
 interface TableKeys {
   primaryKey?: { name: string; columns: string[] }
-  uniques: { name: string; columns: string[]; nullsNotDistinct: boolean }[]
+  uniques: {
+    name: string
+    columns: string[]
+    nullsNotDistinct: boolean
+    deferrable?: { readonly initiallyDeferred: boolean }
+  }[]
   foreignKeys: {
     name: string
     columns: string[]
     references: { table: string; columns: string[] }
     onDelete: string
     onUpdate: string
+    deferrable?: { readonly initiallyDeferred: boolean }
   }[]
 }
 
@@ -450,7 +475,11 @@ async function readKeys(
   driver: Driver,
   schema: string,
   target: (ns: string, table: string) => string,
-): Promise<{ tables: Map<string, TableKeys>; excluded: { name: string; table: string }[] }> {
+): Promise<{
+  tables: Map<string, TableKeys>
+  excluded: { name: string; table: string }[]
+  deferrablePrimary: { name: string; table: string }[]
+}> {
   const rows = (await driver.query(
     `SELECT r.relname AS tbl, k.conname AS name, k.contype::text AS kind,
             ARRAY(SELECT a.attname::text FROM unnest(k.conkey) WITH ORDINALITY u(num, ord)
@@ -461,6 +490,7 @@ async function readKeys(
                     JOIN pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = u.num
                    ORDER BY u.ord) AS ref_cols,
             k.confdeltype::text AS on_delete, k.confupdtype::text AS on_update,
+            k.condeferrable AS deferrable, k.condeferred AS deferred,
             COALESCE(ix.indnullsnotdistinct, false) AS nulls_not_distinct
        FROM pg_constraint k
        JOIN pg_class r ON r.oid = k.conrelid
@@ -481,10 +511,13 @@ async function readKeys(
     ref_cols: string[]
     on_delete: string
     on_update: string
+    deferrable: boolean
+    deferred: boolean
     nulls_not_distinct: boolean
   }[]
   const tables = new Map<string, TableKeys>()
   const excluded: { name: string; table: string }[] = []
+  const deferrablePrimary: { name: string; table: string }[] = []
   for (const r of rows) {
     let t = tables.get(r.tbl)
     if (t === undefined) {
@@ -492,9 +525,12 @@ async function readKeys(
       tables.set(r.tbl, t)
     }
     const columns = [...r.cols]
-    if (r.kind === "p") t.primaryKey = { name: r.name, columns }
-    else if (r.kind === "u") {
-      t.uniques.push({ name: r.name, columns, nullsNotDistinct: r.nulls_not_distinct })
+    const deferral = r.deferrable ? { deferrable: { initiallyDeferred: r.deferred } } : {}
+    if (r.kind === "p") {
+      t.primaryKey = { name: r.name, columns }
+      if (r.deferrable) deferrablePrimary.push({ name: r.name, table: r.tbl })
+    } else if (r.kind === "u") {
+      t.uniques.push({ name: r.name, columns, nullsNotDistinct: r.nulls_not_distinct, ...deferral })
     } else if (r.kind === "x") excluded.push({ name: r.name, table: r.tbl })
     else {
       t.foreignKeys.push({
@@ -503,10 +539,11 @@ async function readKeys(
         references: { table: target(r.ref_ns!, r.ref_table!), columns: [...r.ref_cols] },
         onDelete: FK_ACTIONS[r.on_delete] ?? "NO ACTION",
         onUpdate: FK_ACTIONS[r.on_update] ?? "NO ACTION",
+        ...deferral,
       })
     }
   }
-  return { tables, excluded }
+  return { tables, excluded, deferrablePrimary }
 }
 
 /**

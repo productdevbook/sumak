@@ -1044,6 +1044,26 @@ export const FEATURES = {
     since: { pg: "15" },
     hint: "Use a unique index.",
   },
+  /** `DEFERRABLE [INITIALLY DEFERRED]` on a foreign key. */
+  DEFERRABLE_FOREIGN_KEYS: {
+    label: "DEFERRABLE foreign key",
+    dialects: ["pg", "sqlite"],
+    since: { pg: "15", sqlite: "3.45" },
+    hint: "Insert the referenced row first, or make the column nullable and set it afterwards.",
+  },
+  DEFERRABLE_UNIQUE: {
+    label: "DEFERRABLE unique constraint",
+    dialects: ["pg"],
+    since: { pg: "15" },
+    hint: "Move the values through one that no row has.",
+  },
+  /** `ON UPDATE CURRENT_TIMESTAMP` on a column. */
+  ON_UPDATE_NOW: {
+    label: "ON UPDATE CURRENT_TIMESTAMP",
+    dialects: ["mysql"],
+    since: { mysql: "8.4", mariadb: "10.11" },
+    hint: "Use $onUpdate() on the column, or a trigger.",
+  },
   CASCADE_DROP: {
     label: "DROP ... CASCADE",
     dialects: ["pg"],

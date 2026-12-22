@@ -1,4 +1,5 @@
 import type { IdentityDef } from "../schema/column.ts"
+import type { IndexDef } from "../schema/table.ts"
 import type { SQLDialect } from "../types.ts"
 import type { ASTNode, ExpressionNode, RawNode, SelectNode, TableRefNode } from "./nodes.ts"
 import type { RoleDDLNode } from "./role-nodes.ts"
@@ -7,18 +8,49 @@ import type { RoleDDLNode } from "./role-nodes.ts"
 
 export type ForeignKeyAction = "NO ACTION" | "RESTRICT" | "CASCADE" | "SET NULL" | "SET DEFAULT"
 
+/**
+ * When a key is checked. `true` is `DEFERRABLE`, `{ initiallyDeferred: true }` is `DEFERRABLE
+ * INITIALLY DEFERRED`, and `false` is the default: after each statement, and never later.
+ *
+ * ```ts
+ * import { text } from "sumak"
+ * import type { Deferrable } from "sumak"
+ *
+ * const atCommit: Deferrable = { initiallyDeferred: true }
+ * text().unique({ deferrable: atCommit }) // pg: text UNIQUE DEFERRABLE INITIALLY DEFERRED
+ * ```
+ */
+export type Deferrable = boolean | { readonly initiallyDeferred?: boolean }
+
+/**
+ * The name of a collation, or its name on each database.
+ *
+ * ```ts
+ * import { text } from "sumak"
+ * import type { ColumnCollation } from "sumak"
+ *
+ * const ignoreCase = { sqlite: "NOCASE", mysql: "utf8mb4_0900_ai_ci" } satisfies ColumnCollation
+ * text().collate(ignoreCase) // sqlite: text COLLATE "NOCASE"
+ * ```
+ */
+export type ColumnCollation = string | Readonly<Partial<Record<SQLDialect, string>>>
+
 export interface ColumnDefinitionNode {
   type: "column_definition"
   name: string
   dataType: string
   /** The type per dialect for a custom column; a dialect it lacks is refused when the column is printed. */
   dialectTypes?: Partial<Record<SQLDialect, string>>
+  /** `COLLATE` after the type; a record that lacks the dialect is refused when the column is printed. */
+  collation?: ColumnCollation
   notNull?: boolean
   /** The values a text column is limited to: a named CHECK, or an ENUM on MySQL. */
   oneOf?: string[]
   /** The `namedEnum` the column was declared with; PostgreSQL prints its type name, the others the values. */
   enumName?: string
   defaultTo?: ExpressionNode
+  /** `ON UPDATE CURRENT_TIMESTAMP`, with the precision of the type; MySQL and MariaDB only. */
+  onUpdateNow?: boolean
   primaryKey?: boolean
   unique?: boolean
   /**
@@ -30,6 +62,8 @@ export interface ColumnDefinitionNode {
    * `UnsupportedDialectFeatureError` on MySQL/SQLite/MSSQL when set.
    */
   uniqueNullsNotDistinct?: boolean
+  /** PostgreSQL `UNIQUE DEFERRABLE`. */
+  uniqueDeferrable?: Deferrable
   check?: ExpressionNode
   /** The name of the constraint {@link check} makes; the database or the printer picks one without it. */
   checkName?: string
@@ -43,6 +77,8 @@ export interface ColumnDefinitionNode {
     column: string
     onDelete?: ForeignKeyAction
     onUpdate?: ForeignKeyAction
+    /** PostgreSQL and SQLite. */
+    deferrable?: Deferrable
   }
   generatedAs?: {
     expression: ExpressionNode
@@ -82,6 +118,8 @@ export interface UniqueConstraintNode {
    * `UnsupportedDialectFeatureError` on MySQL/SQLite/MSSQL when set.
    */
   nullsNotDistinct?: boolean
+  /** PostgreSQL `UNIQUE (...) DEFERRABLE`. */
+  deferrable?: Deferrable
 }
 
 export interface CheckConstraintNode {
@@ -104,6 +142,8 @@ export interface ForeignKeyConstraintNode {
     onDelete?: ForeignKeyAction
     onUpdate?: ForeignKeyAction
   }
+  /** PostgreSQL and SQLite: when the key is checked. */
+  deferrable?: Deferrable
   /** PostgreSQL `NOT VALID`: new rows are checked, the rows that exist are not. Other dialects ignore it. */
   notValid?: boolean
 }
@@ -228,6 +268,8 @@ export type AlterTableAction =
     }
   /** PostgreSQL `VALIDATE CONSTRAINT`: checks the rows a `NOT VALID` constraint has not checked. */
   | { kind: "validate_constraint"; name: string }
+  /** PostgreSQL `ALTER CONSTRAINT`, which changes when a foreign key is checked and reads no row. */
+  | { kind: "alter_constraint"; name: string; deferrable: Deferrable }
   /** Drops the primary key whatever its name is; SQL Server only. */
   | { kind: "drop_primary_key" }
   /**
@@ -256,6 +298,8 @@ export type AlterColumnSet =
   | { type: "drop_not_null" }
   | { type: "set_default"; value: ExpressionNode }
   | { type: "drop_default" }
+  /** `ON UPDATE CURRENT_TIMESTAMP` on or off. MySQL only, folded into `MODIFY COLUMN` from `definition`. */
+  | { type: "set_on_update_now"; on: boolean }
   /**
    * Re-states the column so a changed comment is stored. MySQL only: the comment lives in the
    * column definition, so the printer folds this into one `MODIFY COLUMN` from `definition`.
@@ -270,6 +314,10 @@ export type AlterColumnSet =
       type: "set_data_type"
       dataType: string
       dialectTypes?: Partial<Record<SQLDialect, string>>
+      /** The collation after the change. Every database resets a column to its default without one. */
+      collation?: ColumnCollation
+      /** Set by the diff when the collation changes, with the type or alone. Printers ignore it. */
+      recollates?: "with-type" | "only"
       /**
        * Optional `USING <expression>` clause for the type change.
        * PG requires this when the old → new type isn't an implicit
@@ -335,6 +383,8 @@ export interface CreateIndexNode {
   schema?: string
   /** PostgreSQL `CONCURRENTLY`: writes go on during the build, which cannot run in a transaction. Other dialects ignore it. */
   concurrently?: boolean
+  /** `table` is a materialized view: its rows change with a REFRESH, and it can have none to read. */
+  onView?: boolean
   columns: IndexColumnNode[]
   include?: string[]
   unique?: boolean
@@ -420,6 +470,11 @@ export interface CreateViewNode {
    * non-PG dialects.
    */
   withData?: boolean
+  /**
+   * The indexes of a materialized view, for the migration, which prints each as a statement of its
+   * own. An empty list says that it has none; without a list a migration leaves those it has.
+   */
+  indexes?: readonly IndexDef[]
 }
 
 // ── DROP VIEW ──

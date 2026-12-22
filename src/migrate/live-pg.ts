@@ -43,12 +43,13 @@ import type { Outcome } from "./live-shared.ts"
 import { uncomparedView } from "./live-sql.ts"
 import {
   ignoreExcludedReferences,
+  mergeIndexes,
   mergeTable,
   nameConstraints,
   noteRenamed,
   removedTable,
 } from "./live-tables.ts"
-import type { Entry, LiveConstraint, LiveTable } from "./live-tables.ts"
+import type { Entry, LiveConstraint, LiveIndex, LiveTable } from "./live-tables.ts"
 import type { LiveSchema } from "./live.ts"
 import {
   renameObjects,
@@ -82,7 +83,7 @@ interface LiveMatview {
   name: string
   schema?: string
   definition: string
-  indexes: string[]
+  indexes: (LiveIndex & { readonly statement: string })[]
 }
 
 export interface PgLiveOptions {
@@ -140,7 +141,10 @@ async function readState(
       driver.query(
         `SELECT c.relname AS tbl, a.attname AS name, format_type(a.atttypid, a.atttypmod) || repeat('[]', greatest(a.attndims - 1, 0)) AS type,
               a.attnotnull AS not_null, pg_get_expr(d.adbin, d.adrelid) AS dflt,
-              a.attidentity::text AS identity
+              a.attidentity::text AS identity,
+              (SELECT co.collname FROM pg_collation co WHERE co.oid = a.attcollation) AS collation,
+              (SELECT co.collname FROM pg_collation co JOIN pg_type ty ON ty.typcollation = co.oid
+                WHERE ty.oid = a.atttypid) AS default_collation
          FROM ${baseTables}
          JOIN pg_attribute a ON a.attrelid = c.oid
          LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
@@ -181,7 +185,7 @@ async function readState(
          JOIN pg_class t ON t.oid = ix.indrelid
          JOIN pg_namespace n ON n.oid = t.relnamespace
          JOIN pg_am am ON am.oid = i.relam
-        WHERE n.nspname = $1 AND t.relkind IN ('r', 'p') AND t.relname <> '${HISTORY_TABLE}'
+        WHERE n.nspname = $1 AND t.relkind IN ('r', 'p', 'm') AND t.relname <> '${HISTORY_TABLE}'
           AND NOT EXISTS (SELECT 1 FROM pg_constraint k
                            WHERE k.conindid = i.oid AND k.conrelid = t.oid
                              AND k.contype IN ('p', 'u', 'x'))
@@ -189,10 +193,7 @@ async function readState(
         [ns],
       ),
       driver.query(
-        `SELECT c.relname AS name, pg_get_viewdef(c.oid) AS def,
-              ARRAY(SELECT pg_get_indexdef(ix.indexrelid) FROM pg_index ix
-                      JOIN pg_class i ON i.oid = ix.indexrelid
-                     WHERE ix.indrelid = c.oid ORDER BY i.relname) AS indexes
+        `SELECT c.relname AS name, pg_get_viewdef(c.oid) AS def
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = $1 AND c.relkind = 'm' AND ${notExtensionOwned("c")} ORDER BY c.relname`,
         [ns],
@@ -217,6 +218,8 @@ async function readState(
     not_null: boolean
     dflt: string | null
     identity: string | null
+    collation: string | null
+    default_collation: string | null
   }[]) {
     tables.get(qualify(ns, r.tbl))?.columns.push({
       name: r.name,
@@ -225,6 +228,8 @@ async function readState(
       ...(r.dflt === null ? {} : { default: r.dflt }),
       ...(r.identity === "a" ? { identity: "always" as const } : {}),
       ...(r.identity === "d" ? { identity: "byDefault" as const } : {}),
+      ...(r.collation === null ? {} : { collation: r.collation }),
+      ...(r.default_collation === null ? {} : { defaultCollation: r.default_collation }),
     })
   }
   for (const r of constraintRows as {
@@ -237,17 +242,29 @@ async function readState(
     ref_ns: string | null
     ref_cols: string[]
   }[]) {
-    const def = r.def.replace(/ NOT VALID$/, "")
+    const checked = r.def.replace(/ NOT VALID$/, "")
+    const deferral = r.kind === "c" ? null : / DEFERRABLE( INITIALLY DEFERRED)?$/.exec(checked)
     tables.get(qualify(ns, r.tbl))?.constraints.push({
       name: r.name,
       kind: r.kind,
-      def,
-      ...(def === r.def ? {} : { notValid: true }),
+      def: deferral === null ? checked : checked.slice(0, deferral.index),
+      ...(checked === r.def ? {} : { notValid: true }),
+      ...(deferral === null
+        ? {}
+        : { deferrable: { initiallyDeferred: deferral[1] !== undefined } }),
       columns: [...r.cols],
       ...(r.ref_table === null ? {} : { refTable: qualify(r.ref_ns ?? ns, r.ref_table) }),
       refColumns: [...r.ref_cols],
     })
   }
+  const matviews: LiveMatview[] = (
+    matviewRows as unknown as { name: string; def: string | null }[]
+  ).map((r) => ({
+    name: r.name,
+    definition: r.def ?? "",
+    indexes: [],
+    ...(ns === home ? {} : { schema: ns }),
+  }))
   for (const r of indexRows as {
     tbl: string
     name: string
@@ -259,7 +276,7 @@ async function readState(
     cols: string[]
   }[]) {
     const at = r.def.indexOf(" USING ")
-    tables.get(qualify(ns, r.tbl))?.indexes.push({
+    const index: LiveIndex = {
       name: r.name,
       unique: r.uniq,
       method: r.method,
@@ -267,18 +284,13 @@ async function readState(
       ...(r.pred === null ? {} : { predicate: r.pred }),
       ...(r.invalid ? { invalid: true } : {}),
       columns: [...r.cols],
-    })
+    }
+    tables.get(qualify(ns, r.tbl))?.indexes.push(index)
+    matviews.find((v) => v.name === r.tbl)?.indexes.push({ ...index, statement: r.def })
   }
   return {
     tables,
-    matviews: (
-      matviewRows as unknown as { name: string; def: string | null; indexes: string[] | null }[]
-    ).map((r) => ({
-      name: r.name,
-      definition: r.def ?? "",
-      indexes: [...(r.indexes ?? [])],
-      ...(ns === home ? {} : { schema: ns }),
-    })),
+    matviews,
     objects: {
       enums: [...objects.enums],
       views: [...objects.views],
@@ -692,17 +704,22 @@ function mergeObjects(
       const key = place(m.name, m.schema, user)
       if (user?.materialized) {
         const node = uncomparedView(user, m.definition, recreateViews, out)
-        viewIndexes.set(
-          node,
-          m.indexes.map((definition) => ({
-            type: "create_index",
-            name: "",
-            table: m.name,
-            ...(m.schema === undefined ? {} : { schema: m.schema }),
-            columns: [],
-            definition,
-          })),
-        )
+        if (user.indexes === undefined) {
+          viewIndexes.set(
+            node,
+            m.indexes.map(({ statement }) => ({
+              type: "create_index",
+              name: "",
+              table: m.name,
+              ...(m.schema === undefined ? {} : { schema: m.schema }),
+              columns: [],
+              definition: statement,
+            })),
+          )
+        } else {
+          const made = scratch.matviews.find((v) => v.name === m.name && sameNs(v.schema, m.schema))
+          node.indexes = mergeIndexes(user.indexes, m.indexes, made?.indexes ?? [], out)
+        }
         views[key] = node
       } else {
         views[key] = { ...liveViewNode(m.name, "", undefined, m.schema), materialized: true }

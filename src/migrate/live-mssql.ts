@@ -103,7 +103,9 @@ async function readState(
   const [columnRows, keyRows, checkRows, fkRows, indexRows, viewRows] = await inOrder(driver, [
     [
       `SELECT t.name AS tbl, c.name AS name, ty.name AS type_name, c.max_length, c.precision, c.scale,
-              c.is_nullable, c.is_identity, dc.definition AS dflt
+              c.is_nullable, c.is_identity, dc.definition AS dflt,
+              CASE WHEN c.is_computed = 1 THEN NULL ELSE c.collation_name END AS collation,
+              CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS nvarchar(128)) AS default_collation
          FROM sys.tables t
          JOIN sys.schemas s ON s.schema_id = t.schema_id
          JOIN sys.columns c ON c.object_id = t.object_id
@@ -194,6 +196,9 @@ async function readState(
       type: typeText(r as Parameters<typeof typeText>[0]),
       notNull: !r.is_nullable,
       ...(r.dflt === null || r.dflt === undefined ? {} : { default: text(r.dflt) }),
+      ...(r.collation === null || r.collation === undefined
+        ? {}
+        : { collation: text(r.collation), defaultCollation: text(r.default_collation) }),
     }
     get(r.tbl).columns.push(column)
   }

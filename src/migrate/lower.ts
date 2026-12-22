@@ -113,7 +113,12 @@ function lowerConstraints(
   return out
 }
 
-function lowerIndex(index: IndexDef, self: string, names: NameMap, table: TableNames): IndexDef {
+function lowerIndex(
+  index: IndexDef,
+  self: string,
+  names: NameMap,
+  table: Pick<TableNames, "toDb">,
+): IndexDef {
   const toDb = (c: string): string => table.toDb.get(c) ?? c
   const columns = index.columns.map((c): IndexColumn =>
     typeof c === "string"
@@ -171,10 +176,17 @@ function renameOutputs(select: SelectNode, names: NameMap): SelectNode {
   return { ...select, columns }
 }
 
-function lowerView(view: CreateViewNode, names: NameMap): CreateViewNode {
+function lowerView(key: string, view: CreateViewNode, names: NameMap): CreateViewNode {
   if (view.asSelect === undefined) return view
   const select = mapNames(view.asSelect, names)
-  return { ...view, asSelect: renameOutputs(select, names) }
+  const own = Object.hasOwn(names.tables, key) ? names.tables[key]! : { toDb: new Map() }
+  return {
+    ...view,
+    asSelect: renameOutputs(select, names),
+    ...(view.indexes === undefined
+      ? {}
+      : { indexes: view.indexes.map((i) => lowerIndex(i, key, names, own)) }),
+  }
 }
 
 function lowerSequence(def: SequenceDef, names: NameMap): SequenceDef {
@@ -200,7 +212,7 @@ export function lowerSchema(schema: AnySchema): Lowered {
         views: Object.fromEntries(
           Object.entries(schema.objects.views as Record<string, CreateViewNode>).map(([k, v]) => [
             k,
-            lowerView(v, names),
+            lowerView(k, v, names),
           ]),
         ),
         sequences: Object.fromEntries(

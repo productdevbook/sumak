@@ -86,10 +86,18 @@ export interface IntrospectedColumn {
   readonly unsigned?: boolean;
   /** The values a text column is limited to: a MySQL ENUM, or a CHECK of the shape `oneOf` prints. */
   readonly oneOf?: readonly string[];
+  /** The collation of a text column, when it is not the default one. */
+  readonly collation?: string;
+  /** MySQL and MariaDB: the column has `ON UPDATE CURRENT_TIMESTAMP`. */
+  readonly onUpdateNow?: boolean;
   readonly isPrimaryKey: boolean;
   readonly isUnique: boolean;
   /** PostgreSQL: the unique constraint is `NULLS NOT DISTINCT`. */
   readonly uniqueNullsNotDistinct?: boolean;
+  /** PostgreSQL: the unique constraint is `DEFERRABLE`; `initiallyDeferred` when it is checked at commit. */
+  readonly uniqueDeferrable?: {
+    readonly initiallyDeferred: boolean;
+  };
   readonly defaultExpression?: string;
   /** The default as SQL text a DEFAULT clause accepts. The generator uses it for a default that is not a literal it knows. */
   readonly defaultSql?: string;
@@ -111,6 +119,9 @@ export interface IntrospectedColumn {
     readonly column: string;
     readonly onDelete?: string;
     readonly onUpdate?: string;
+    readonly deferrable?: {
+      readonly initiallyDeferred: boolean;
+    };
   };
 }
 ````
@@ -204,7 +215,8 @@ export interface IntrospectedTable {
  *    Views, function bodies, trigger WHEN and policy USING / WITH CHECK are the SQL
  *    text the catalog reports, emitted as `fromSql(sql\`…\`)`, `sql\`…\`` or
  *    `.rawBody(…)` — plpgsql is never turned back into the typed builder, and a view
- *    read from the catalog has untyped rows. A trigger on a table the schema does
+ *    read from the catalog has untyped rows. A materialized view is `materialized(fromSql(…))`
+ *    with its indexes. A trigger on a table the schema does
  *    not have is left out with a TODO.
  *
  * Not supported:
