@@ -1,5 +1,5 @@
 import type { ExpressionNode, OrderByNode, SelectNode } from "../ast/nodes.ts"
-import { outputName } from "../query/map-names.ts"
+import { outputName } from "../ast/output-name.ts"
 
 export const ORDINAL = "sumak_o"
 

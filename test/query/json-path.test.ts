@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest"
 
+import { col } from "../../src/ast/expression.ts"
+import type { JsonAccessNode, SelectNode } from "../../src/ast/nodes.ts"
+import { createSelectNode } from "../../src/ast/nodes.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { MssqlPrinter } from "../../src/printer/mssql.ts"
+import { MysqlPrinter } from "../../src/printer/mysql.ts"
+import { SqlitePrinter } from "../../src/printer/sqlite.ts"
+import { Expression } from "../../src/query/expression.ts"
 import { jsonb, serial } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
@@ -71,5 +78,119 @@ describe("JSON path operators", () => {
         .select(({ docs }) => ({ v: docs.data.atPath("a.b") }))
         .toSQL(),
     ).toThrow(UnsupportedDialectFeatureError)
+  })
+})
+
+describe("JSON atPath / textPath emits PG {a,b,c} array literal", () => {
+  const jsonPath = (path: string, operator: "#>" | "#>>") =>
+    new Expression<unknown>({ type: "json_access", expr: col("data"), path, operator })
+
+  const db = sumak({
+    dialect: pgDialect(),
+    schema: defineSchema({ tables: { t: { id: serial().primaryKey(), data: jsonb() } } }),
+  })
+
+  it("rejects segments with injection-prone characters", () => {
+    const expr = jsonPath("a,b", "#>")
+    expect(() => db.selectFrom("t").select({ v: expr }).toSQL()).toThrow(
+      /Invalid JSON path segment/,
+    )
+  })
+
+  it("rejects empty segments (leading/trailing dot)", () => {
+    const expr = jsonPath("a..b", "#>")
+    expect(() => db.selectFrom("t").select({ v: expr }).toSQL()).toThrow(
+      /Invalid JSON path segment/,
+    )
+  })
+
+  it("rejects backslash and newline in path segments", () => {
+    for (const bad of ["a\\b.c", "a.b\nc", "a.b\rc"]) {
+      const expr = jsonPath(bad, "#>")
+      expect(() => db.selectFrom("t").select({ v: expr }).toSQL()).toThrow(
+        /Invalid JSON path segment/,
+      )
+    }
+  })
+})
+
+const selectOf = (expr: SelectNode["columns"][0]): SelectNode => ({
+  ...createSelectNode(),
+  columns: [expr],
+  from: { type: "table_ref", name: "t" },
+})
+
+describe("MSSQL has no JSON path operators (->, ->>, #>, #>>)", () => {
+  it("JsonAccess is read with OPENJSON", () => {
+    const node = selectOf({
+      type: "json_access",
+      expr: { type: "column_ref", column: "data" },
+      operator: "->>",
+      path: "name",
+    } as JsonAccessNode)
+    expect(new MssqlPrinter().print(node).sql).toBe(
+      "SELECT (SELECT [value] FROM OPENJSON(CASE WHEN ISJSON([data]) = 1 THEN [data] END) WHERE [key] = N'name') FROM [t]",
+    )
+  })
+})
+
+describe("MySQL/SQLite reject #> and #>> (PG-only path operators)", () => {
+  it("MySQL #>> throws", () => {
+    const node = selectOf({
+      type: "json_access",
+      expr: { type: "column_ref", column: "data" },
+      operator: "#>>",
+      path: "a.b",
+    } as JsonAccessNode)
+    expect(() => new MysqlPrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
+  })
+
+  it("MySQL -> still works (dialect-supported)", () => {
+    const node = selectOf({
+      type: "json_access",
+      expr: { type: "column_ref", column: "data" },
+      operator: "->",
+      path: "name",
+    } as JsonAccessNode)
+    const r = new MysqlPrinter().print(node)
+    expect(r.sql).toContain("->")
+  })
+})
+
+const selectJsonAccess = (op: "->" | "->>", path: string): SelectNode => ({
+  ...createSelectNode(),
+  columns: [
+    {
+      type: "json_access",
+      expr: { type: "column_ref", column: "data" },
+      operator: op,
+      path,
+    } as JsonAccessNode,
+  ],
+  from: { type: "table_ref", name: "t" },
+})
+
+describe("MySQL / SQLite JSON `->` uses JSONPath ($.path / $[n])", () => {
+  it("MySQL at('name') → `data`->'$.name'", () => {
+    const r = new MysqlPrinter().print(selectJsonAccess("->", "name"))
+    expect(r.sql).toContain(`->'$."name"'`)
+    expect(r.sql).not.toMatch(/->'name'/)
+  })
+
+  it("MySQL at('0') → `data`->'$[0]' (array index)", () => {
+    const r = new MysqlPrinter().print(selectJsonAccess("->", "0"))
+    expect(r.sql).toContain("->'$[0]'")
+    expect(r.sql).not.toContain("->'0'")
+  })
+
+  it("SQLite ->> name → \"data\"->>'$.name'", () => {
+    const r = new SqlitePrinter().print(selectJsonAccess("->>", "name"))
+    expect(r.sql).toContain(`->>'$."name"'`)
+  })
+
+  it("embedded single quote in path key is escape-doubled", () => {
+    // e.g. `at("a'b")` should still land as a well-formed literal.
+    const r = new MysqlPrinter().print(selectJsonAccess("->", "a'b"))
+    expect(r.sql).toContain(`->'$."a''b"'`)
   })
 })

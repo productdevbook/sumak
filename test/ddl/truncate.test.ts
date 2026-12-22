@@ -214,8 +214,8 @@ describe("TRUNCATE TABLE — SQLite refusal", () => {
     )
   })
 
-  it("refuses the legacy single-table builder too", () => {
-    expect(() => compileDDL(db, ddl(db).truncateTable("t").build())).toThrow(
+  it("refuses through ddl(db) too", () => {
+    expect(() => compileDDL(db, ddl(db).truncate("t").build())).toThrow(
       UnsupportedDialectFeatureError,
     )
   })
@@ -239,16 +239,16 @@ describe("TRUNCATE TABLE — guard against bad combinations", () => {
   })
 })
 
-describe("TRUNCATE TABLE — back-compat with truncateTable(name)", () => {
-  it("still emits the same SQL on PG", () => {
+describe("TRUNCATE TABLE — through ddl(db)", () => {
+  it("emits RESTART IDENTITY CASCADE for one table on PG", () => {
     const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
-    const q = compileDDL(db, ddl(db).truncateTable("users").restartIdentity().cascade().build())
+    const q = compileDDL(db, ddl(db).truncate("users").restartIdentity().cascade().build())
     expect(q.sql).toBe('TRUNCATE TABLE "users" RESTART IDENTITY CASCADE')
   })
 
   it("schema-qualified single-table form works", () => {
     const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
-    const q = compileDDL(db, ddl(db).truncateTable("t", "audit").build())
+    const q = compileDDL(db, ddl(db).truncate({ name: "t", schema: "audit" }).build())
     expect(q.sql).toBe('TRUNCATE TABLE "audit"."t"')
   })
 })

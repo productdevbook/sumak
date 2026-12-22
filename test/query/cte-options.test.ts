@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
 
+import { pgDialect } from "../../src/dialect/pg.ts"
 import {
   ConflictingClausesError,
   InvalidArgumentError,
@@ -7,6 +8,13 @@ import {
   UnknownColumnError,
   UnsupportedDialectFeatureError,
 } from "../../src/errors.ts"
+import { MssqlPrinter } from "../../src/printer/mssql.ts"
+import { MysqlPrinter } from "../../src/printer/mysql.ts"
+import { PgPrinter } from "../../src/printer/pg.ts"
+import { SqlitePrinter } from "../../src/printer/sqlite.ts"
+import { serial } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { mariadb, mssql, mysql, pg, sqlite } from "./from-fixture.ts"
 import type { Row } from "./from-fixture.ts"
 
@@ -224,5 +232,48 @@ describe("withRecursive() search and cycle", () => {
       ConflictingClausesError,
     )
     expect(make({ cycle: { columns: ["id"], set: "", using: "p" } })).toThrow(InvalidArgumentError)
+  })
+})
+
+describe("WITH RECURSIVE in DML (MySQL / SQLite)", () => {
+  const db = sumak({
+    dialect: pgDialect(),
+    schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
+  })
+  const recursive = { recursive: true }
+  const updateNode = () =>
+    db
+      .update("users")
+      .with("cte", db.selectFrom("users").select("id"), recursive)
+      .set({ id: 1 })
+      .allRows()
+      .build()
+
+  it("MySQL allows recursive CTE on UPDATE", () => {
+    expect(new MysqlPrinter().print(updateNode()).sql).toBe(
+      "WITH RECURSIVE `cte` AS (SELECT `id` FROM `users`) UPDATE `users` SET `id` = ?",
+    )
+  })
+
+  it("SQLite allows recursive CTE on INSERT", () => {
+    const node = db
+      .insertInto("users")
+      .with("cte", db.selectFrom("users").select("id"), recursive)
+      .values({ id: 1 })
+      .build()
+    expect(new SqlitePrinter().print(node).sql).toBe(
+      'WITH RECURSIVE "cte" AS (SELECT "id" FROM "users") INSERT INTO "users" ("id") VALUES (?)',
+    )
+  })
+
+  it("PG allows recursive CTE on UPDATE", () => {
+    const r = new PgPrinter().print(updateNode())
+    expect(r.sql).toContain("WITH RECURSIVE")
+  })
+
+  it("MSSQL emits WITH (not WITH RECURSIVE) even when recursive=true", () => {
+    const r = new MssqlPrinter().print(updateNode())
+    expect(r.sql).toContain("WITH [cte]")
+    expect(r.sql).not.toContain("WITH RECURSIVE")
   })
 })

@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest"
 
+import { col, eq, lit } from "../../src/ast/expression.ts"
+import type { SelectNode } from "../../src/ast/nodes.ts"
+import { createSelectNode, tableRef } from "../../src/ast/nodes.ts"
 import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import { MssqlPrinter } from "../../src/printer/mssql.ts"
+import { PgPrinter } from "../../src/printer/pg.ts"
 import { not, or } from "../../src/query/expression.ts"
 import { case_, coalesce } from "../../src/query/functions.ts"
 import { boolean, integer, serial } from "../../src/schema/column.ts"
@@ -161,5 +166,76 @@ describe("MSSQL: conditions and values are different things", () => {
         ).toBe(`SELECT (${q}age${q} > ${mark[name]}) AS ${q}adult${q} FROM ${q}users${q}`)
       })
     }
+  })
+})
+
+describe("MSSQL boolean literal emits 1/0", () => {
+  it("literal true in WHERE emits 1", () => {
+    const r = new MssqlPrinter().print({
+      type: "select",
+      columns: [{ type: "star" }],
+      from: { type: "table_ref", name: "t" },
+      joins: [],
+      ctes: [],
+      groupBy: [],
+      orderBy: [],
+      distinct: false,
+      where: {
+        type: "binary_op",
+        op: "=",
+        left: { type: "column_ref", column: "active" },
+        right: { type: "literal", value: true },
+      },
+    })
+    expect(r.sql).toContain("= 1")
+    expect(r.sql).not.toContain("TRUE")
+  })
+
+  it("literal false as a condition emits (1=0)", () => {
+    const r = new MssqlPrinter().print({
+      type: "select",
+      columns: [{ type: "star" }],
+      from: { type: "table_ref", name: "t" },
+      joins: [],
+      ctes: [],
+      groupBy: [],
+      orderBy: [],
+      distinct: false,
+      where: { type: "literal", value: false },
+    })
+    expect(r.sql).toContain("WHERE (1=0)")
+  })
+
+  it("PG still emits TRUE/FALSE (other dialects unchanged)", () => {
+    const q: SelectNode = {
+      ...createSelectNode(),
+      columns: [{ type: "star" }],
+      from: tableRef("t"),
+      where: eq(col("active"), lit(true)),
+    }
+    const r = new PgPrinter().print(q)
+    expect(r.sql).toContain("TRUE")
+  })
+
+  it("DDL DEFAULT true emits `1` on MSSQL (and `TRUE` on PG)", async () => {
+    const { DDLPrinter } = await import("../../src/printer/ddl.ts")
+    const mssqlDdl = new DDLPrinter("mssql")
+    const pgDdl = new DDLPrinter("pg")
+    const node = {
+      type: "create_table" as const,
+      table: { type: "table_ref" as const, name: "t" },
+      columns: [
+        {
+          type: "column_definition" as const,
+          name: "active",
+          dataType: "boolean",
+          defaultTo: { type: "literal" as const, value: true },
+        },
+      ],
+      constraints: [],
+    }
+    expect(mssqlDdl.print(node).sql).toContain("DEFAULT 1")
+    expect(mssqlDdl.print(node).sql).not.toContain("TRUE")
+    expect(pgDdl.print(node).sql).toContain("DEFAULT TRUE")
   })
 })

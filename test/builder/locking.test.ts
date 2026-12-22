@@ -4,9 +4,12 @@ import { mssqlDialect } from "../../src/dialect/mssql.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
+import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { MysqlPrinter } from "../../src/printer/mysql.ts"
 import { serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { selectNode } from "../helpers/nodes.ts"
 
 const db = sumak({
   dialect: pgDialect(),
@@ -121,5 +124,29 @@ describe("Row locking", () => {
       }),
     })
     expect(() => sldb.selectFrom("users").select("id").lock({ mode: "update" }).toSQL()).toThrow()
+  })
+})
+
+describe("MySQL rejects PG-only lock modes", () => {
+  it("forNoKeyUpdate throws", () => {
+    const node = { ...selectNode("users"), lock: { mode: "NO KEY UPDATE" as const } }
+    expect(() => new MysqlPrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
+  })
+
+  it("forKeyShare throws", () => {
+    const node = { ...selectNode("users"), lock: { mode: "KEY SHARE" as const } }
+    expect(() => new MysqlPrinter().print(node)).toThrow(UnsupportedDialectFeatureError)
+  })
+
+  it("forUpdate still works", () => {
+    const node = { ...selectNode("users"), lock: { mode: "UPDATE" as const } }
+    const r = new MysqlPrinter().print(node)
+    expect(r.sql).toContain("FOR UPDATE")
+  })
+
+  it("forShare still works", () => {
+    const node = { ...selectNode("users"), lock: { mode: "SHARE" as const } }
+    const r = new MysqlPrinter().print(node)
+    expect(r.sql).toContain("FOR SHARE")
   })
 })

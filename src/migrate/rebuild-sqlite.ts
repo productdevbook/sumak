@@ -14,13 +14,8 @@ import { ColumnBuilder } from "../schema/column.ts"
 import type { ColumnDef } from "../schema/column.ts"
 import { normalizeKeyDef } from "../schema/table.ts"
 import type { ForeignKeyDef, NormalizedTable } from "../schema/table.ts"
-import {
-  columnDefinitionFromBuilder,
-  createIndexFromDef,
-  createTableFromSchema,
-  derivedConstraints,
-  materializeConstraints,
-} from "./diff.ts"
+import { derivedConstraints, materializeConstraints } from "./constraints.ts"
+import { columnDefinitionFromBuilder, createIndexFromDef, createTableFromSchema } from "./diff.ts"
 import type { TableDiff } from "./diff.ts"
 import { canonicalJson } from "./schema-objects.ts"
 

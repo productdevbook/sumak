@@ -352,3 +352,13 @@ describe("Clean callback API", () => {
     })
   })
 })
+
+describe("CASE with no WHEN is rejected at builder time", () => {
+  it("case_().end() throws with a helpful message", () => {
+    expect(() => case_().end()).toThrow(/requires at least one \.when/)
+  })
+
+  it("case_().else_(x).end() also throws (ELSE alone is still invalid)", () => {
+    expect(() => case_().else_(val(1)).end()).toThrow(/requires at least one \.when/)
+  })
+})

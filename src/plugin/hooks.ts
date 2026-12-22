@@ -122,37 +122,4 @@ export class Hookable {
     for (const [name, handlers] of this._hooks) copy._hooks.set(name, [...handlers])
     return copy
   }
-
-  /**
-   * Check if any handlers are registered for a hook.
-   */
-  hasHook(name: HookName): boolean {
-    const handlers = this._hooks.get(name)
-    return handlers !== undefined && handlers.length > 0
-  }
-
-  /**
-   * True when a handler is registered for any hook that runs while a query is
-   * compiled (everything except `result:transform`).
-   */
-  hasCompileHooks(): boolean {
-    for (const [name, handlers] of this._hooks) {
-      if (name !== "result:transform" && handlers.length > 0) return true
-    }
-    return false
-  }
-
-  /**
-   * Remove all handlers for a hook.
-   */
-  removeHook(name: HookName): void {
-    this._hooks.delete(name)
-  }
-
-  /**
-   * Remove all hooks.
-   */
-  removeAllHooks(): void {
-    this._hooks.clear()
-  }
 }

@@ -558,6 +558,27 @@ export class ASTWalker {
   }
 }
 
+/** A walker that keeps the CTEs in scope and visits the query of each one with those it can see. */
+export class CteWalker<Ctes> extends ASTWalker {
+  protected ctes: Ctes
+  protected readonly visible = new WeakMap<CTENode, Ctes>()
+
+  constructor(ctes: Ctes) {
+    super()
+    this.ctes = ctes
+  }
+
+  override visitCTE(cte: CTENode): CTENode {
+    const outer = this.ctes
+    this.ctes = this.visible.get(cte) ?? outer
+    try {
+      return super.visitCTE(cte)
+    } finally {
+      this.ctes = outer
+    }
+  }
+}
+
 /**
  * `Array.prototype.map` variant that returns the original array when every
  * element comes back unchanged. Keeps identity stable down the walker so

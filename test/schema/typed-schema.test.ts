@@ -1,6 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
 
-import { typedAdd, typedLit } from "../../src/ast/typed-expression.ts"
 import { arg, createFunction } from "../../src/builder/ddl/function.ts"
 import { compileDDL } from "../../src/ddl.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
@@ -21,6 +20,7 @@ import type {
 } from "../../src/schema/schema-types.ts"
 import { defineTable } from "../../src/schema/table.ts"
 import { sumak } from "../../src/sumak.ts"
+import { typedAdd, typedLit } from "../helpers/typed-expression.ts"
 
 function typeOnly(_check: () => void): void {}
 

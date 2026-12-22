@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { col, lit } from "../../src/ast/expression.ts"
 import type { ExpressionNode } from "../../src/ast/nodes.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
@@ -318,6 +319,28 @@ describe("dataMasking by source column", () => {
     expect(error).toBeInstanceOf(RawResultNotScopedError)
     expect((error as RawResultNotScopedError).output).toBe("(unnamed)")
   })
+
+  it.each([
+    [
+      "date_interval",
+      { type: "date_interval", expr: col("email"), amount: 1, unit: "day", alias: "o" },
+      ["email"],
+    ],
+    [
+      "full_text_search",
+      { type: "full_text_search", columns: [col("email")], query: lit("a"), alias: "o" },
+      [],
+    ],
+  ] satisfies [string, ExpressionNode, string[]][])(
+    "names the output of a %s node by its own alias",
+    (_kind, node, columns) => {
+      const query = { ...one({}).selectFrom("users").select("id").build(), columns: [node] }
+      expect(buildOutputSources(query, schema.normalized)).toEqual({
+        outputs: { o: { columns, exact: false } },
+        unnamed: [],
+      })
+    },
+  )
 
   it("leaves count() and comparisons of the column unmasked, decoded to their type", async () => {
     const rows = await one({ n: 3, same: 1 })

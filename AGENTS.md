@@ -43,7 +43,7 @@ src/
   security.ts sql.ts sqlite.ts sumak.ts testing.ts types.ts validate.ts
 src/ast/
   ddl-nodes.ts expression.ts function-nodes.ts graph-nodes.ts hints.ts injected.ts mssql-action.ts
-  nodes.ts parameterless.ts role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
+  nodes.ts output-name.ts parameterless.ts role-nodes.ts tcl-nodes.ts typed-expression.ts walker.ts
 src/builder/
   compiled.ts explain.ts graph-table.ts runners.ts
 src/builder/ddl/
@@ -70,15 +70,15 @@ src/drivers/
   pg-named.ts pg-read.ts pg-stream.ts pg-text.ts pg.ts pglite.ts postgres-js.ts ready.ts
   sqlite-values.ts sqlite.ts
 src/introspect/
-  filter.ts generate.ts index.ts keys.ts mssql.ts mysql.ts own-type.ts pg-namespaces.ts
-  pg-objects.ts pg-roles.ts pg.ts sqlite-sql.ts sqlite.ts types.ts
+  filter.ts generate.ts index.ts keys.ts mssql.ts mysql.ts own-type.ts parens.ts pg-namespaces.ts
+  pg-objects.ts pg-roles.ts pg-sequences.ts pg.ts sqlite-sql.ts sqlite.ts types.ts
 src/migrate/
-  data-checks.ts db.ts diff.ts file-errors.ts file-rebuild.ts files.ts history-table.ts history.ts
-  lift-keys.ts lint.ts live-differences.ts live-mssql.ts live-mysql.ts live-pg.ts live-shared.ts
-  live-sql.ts live-sqlite.ts live-tables.ts live.ts lock.ts lower.ts migrator.ts online.ts
-  plan-changes.ts rebuild-sqlite.ts renames.ts run-rebuild.ts runner.ts schema-namespaces.ts
-  schema-objects.ts schema-policies.ts schema-roles.ts schema-routines.ts snapshot-file.ts
-  snapshot.ts split-sql.ts sqlite-text.ts
+  constraints.ts data-checks.ts db.ts diff.ts file-errors.ts file-rebuild.ts files.ts
+  history-table.ts history.ts lift-keys.ts lint.ts live-differences.ts live-mssql.ts live-mysql.ts
+  live-pg.ts live-shared.ts live-sql.ts live-sqlite.ts live-tables.ts live.ts lock.ts lower.ts
+  migrator.ts online.ts plan-changes.ts rebuild-sqlite.ts renames.ts run-rebuild.ts runner.ts
+  schema-namespaces.ts schema-objects.ts schema-policies.ts schema-roles.ts schema-routines.ts
+  snapshot-file.ts snapshot.ts split-sql.ts sqlite-text.ts
 src/normalize/
   expression.ts index.ts query.ts types.ts
 src/ns/
@@ -91,11 +91,11 @@ src/plugin/
   plugin-manager.ts query-limit.ts result-context.ts row-scope.ts soft-delete.ts subject-type.ts
   table-key.ts types.ts validate-targets.ts validators.ts with-schema.ts
 src/printer/
-  aggregate-filter.ts base.ts cast-types.ts copy.ts ddl-roles.ts ddl-types.ts ddl.ts
-  debug-literal.ts distinct-on.ts dml-sources.ts excluded.ts function-tables.ts integers.ts
-  json-from.ts like-insensitive.ts lock-hints.ts mssql.ts mysql.ts openjson.ts order-nulls.ts pg.ts
-  ranked-select.ts repeatable.ts row-count.ts row-values.ts search.ts set-operation.ts sqlite.ts
-  tcl.ts types.ts
+  aggregate-filter.ts base.ts cast-types.ts copy.ts ddl-functions.ts ddl-maintenance.ts
+  ddl-policies.ts ddl-roles.ts ddl-sequences.ts ddl-types.ts ddl.ts debug-literal.ts distinct-on.ts
+  dml-sources.ts excluded.ts function-tables.ts integers.ts json-from.ts like-insensitive.ts
+  lock-hints.ts mssql.ts mysql.ts openjson.ts order-nulls.ts pg.ts ranked-select.ts repeatable.ts
+  row-count.ts row-values.ts search.ts set-operation.ts sqlite.ts tcl.ts types.ts
 src/query/
   batch-item.ts catalog-refs.ts context.ts copy-into.ts count-query.ts cte.ts delete.ts
   derived-table.ts expression.ts freeze.ts function-results.ts functions-mssql.ts functions-mysql.ts
@@ -387,4 +387,3 @@ bun run release        # changelog --check && test && build && bumpp, which runs
 - **No code without tests** — PR must include tests for all new/changed code
 - Run all: `bun run test`
 - Run single: `bunx vitest run test/<path>.test.ts`
-- **Current:** 766 test files (`find test -name "*.test.ts"`); test count not re-measured, CI reports it

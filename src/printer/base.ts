@@ -272,29 +272,7 @@ export class BasePrinter implements Printer {
       parts.push("DISTINCT")
     }
 
-    if (node.columns.length === 0) {
-      parts.push("*")
-    } else {
-      parts.push(node.columns.map((c) => this.printOutput(c)).join(", "))
-    }
-
-    if (node.from) parts.push(this.line("FROM"), this.printSource(node.from))
-
-    for (const join of node.joins) {
-      parts.push(this.line(this.printJoin(join)))
-    }
-
-    if (node.where) {
-      parts.push(this.line("WHERE"), this.printPredicate(node.where))
-    }
-
-    if (node.groupBy.length > 0) {
-      parts.push(this.line("GROUP BY"), this.printGroupBy(node.groupBy))
-    }
-
-    if (node.having) {
-      parts.push(this.line("HAVING"), this.printPredicate(node.having))
-    }
+    this.pushSelectBody(node, parts)
 
     // `WINDOW name AS (...)` lives between HAVING and ORDER BY in the
     // PG / MySQL / SQLite grammars (per SQL:2003). Skip it when empty so
@@ -332,6 +310,33 @@ export class BasePrinter implements Printer {
     }
 
     return this.joinClauses(parts)
+  }
+
+  /** Adds the select list and the clauses from FROM to HAVING, which every dialect writes alike. */
+  protected pushSelectBody(node: SelectNode, parts: string[]): void {
+    if (node.columns.length === 0) {
+      parts.push("*")
+    } else {
+      parts.push(node.columns.map((c) => this.printOutput(c)).join(", "))
+    }
+
+    if (node.from) parts.push(this.line("FROM"), this.printSource(node.from))
+
+    for (const join of node.joins) {
+      parts.push(this.line(this.printJoin(join)))
+    }
+
+    if (node.where) {
+      parts.push(this.line("WHERE"), this.printPredicate(node.where))
+    }
+
+    if (node.groupBy.length > 0) {
+      parts.push(this.line("GROUP BY"), this.printGroupBy(node.groupBy))
+    }
+
+    if (node.having) {
+      parts.push(this.line("HAVING"), this.printPredicate(node.having))
+    }
   }
 
   /**

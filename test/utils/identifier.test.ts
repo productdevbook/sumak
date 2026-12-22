@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest"
 
+import type { SelectNode } from "../../src/ast/nodes.ts"
+import { createSelectNode } from "../../src/ast/nodes.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
 import { UnsafeInputError } from "../../src/errors.ts"
+import { serial } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
 import { quoteAlias, quoteIdentifier, quoteTableRef } from "../../src/utils/identifier.ts"
 
 describe("quoteIdentifier", () => {
@@ -80,5 +86,30 @@ describe("quoteTableRef", () => {
 
   it("quotes table with schema in mysql", () => {
     expect(quoteTableRef("users", "mysql", "mydb")).toBe("`mydb`.`users`")
+  })
+})
+
+describe("quoteIdentifier is injection-safe with attacker-controlled schema", () => {
+  it("pg: embedded double-quote in schema is doubled (escaped), not closing", () => {
+    const db = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({ tables: { users: { id: serial().primaryKey() } } }),
+    })
+    // Plugin-free — just call compileDDL with a fabricated TableRef
+    const bad = 'public"; DROP TABLE users--'
+    const printer = db.dialect.createPrinter()
+    const node: SelectNode = {
+      ...createSelectNode(),
+      from: { type: "table_ref", name: "users", schema: bad },
+      columns: [{ type: "star" }],
+    }
+    const r = printer.print(node)
+    // Embedded `"` doubled to `""`. The attacker string is trapped inside
+    // ONE identifier — the DROP keyword never lives outside the quotes.
+    expect(r.sql).toContain('"public""; DROP TABLE users--"')
+    // After the final `"` that closes the identifier, DROP must not appear.
+    const closingIdx = r.sql.indexOf('"."')
+    const tail = r.sql.slice(closingIdx)
+    expect(tail).not.toContain("DROP")
   })
 })

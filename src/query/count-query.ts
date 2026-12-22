@@ -1,4 +1,5 @@
 import type { ColumnRefNode, ExpressionNode, SelectNode } from "../ast/nodes.ts"
+import { outputName } from "../ast/output-name.ts"
 import { ASTWalker } from "../ast/walker.ts"
 import { MissingDriverError, resultTransformer, runOne } from "../driver/execute.ts"
 import type { RunOptions } from "../driver/execute.ts"
@@ -9,7 +10,6 @@ import { cutsRows, hasDistinctOn } from "../printer/set-operation.ts"
 import type { QueryContext } from "./context.ts"
 import { deepFreeze } from "./freeze.ts"
 import type { ScopeSource } from "./known-columns.ts"
-import { outputName } from "./map-names.ts"
 
 const COUNT: ExpressionNode = Object.freeze({
   type: "function_call",

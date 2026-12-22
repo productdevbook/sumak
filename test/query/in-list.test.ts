@@ -7,7 +7,7 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { InvalidConfigError } from "../../src/errors.ts"
-import { integer, text } from "../../src/schema/column.ts"
+import { integer, text, serial } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { recordingDriver } from "../driver/recording-driver.ts"
@@ -113,5 +113,44 @@ describe('inList: "array"', () => {
     expect(() => sumak({ dialect: pgDialect(), schema, inList: "any" as never })).toThrow(
       InvalidConfigError,
     )
+  })
+})
+
+describe("IN with null value split into (IN … OR IS NULL) for 3VL safety", () => {
+  const db = sumak({
+    dialect: pgDialect(),
+    schema: defineSchema({ tables: { users: { id: serial().primaryKey(), name: text() } } }),
+  })
+
+  it("col.in([1, null, 2]) matches both values AND nulls", () => {
+    const q = db
+      .selectFrom("users")
+      .where(({ users }) => users.id.in([1, null as any, 2]))
+      .select("id")
+      .toSQL()
+    expect(q.sql).toContain("IN")
+    expect(q.sql).toContain("IS NULL")
+    // Non-null values are parameterized; null does not enter params.
+    expect(q.params).toEqual([1, 2])
+  })
+
+  it("col.in([null]) — only null — reduces to `FALSE OR IS NULL`", () => {
+    const q = db
+      .selectFrom("users")
+      .where(({ users }) => users.id.in([null as any]))
+      .select("id")
+      .toSQL()
+    expect(q.sql).toContain("IS NULL")
+    expect(q.params).toEqual([])
+  })
+
+  it("col.in([1, null], { negate: true }) → NOT IN (…) AND IS NOT NULL", () => {
+    const q = db
+      .selectFrom("users")
+      .where(({ users }) => users.id.in([1, null as any], { negate: true }))
+      .select("id")
+      .toSQL()
+    expect(q.sql).toContain("NOT IN")
+    expect(q.sql).toContain("IS NOT NULL")
   })
 })

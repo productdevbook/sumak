@@ -216,3 +216,28 @@ describe("index options — other dialects", () => {
     )
   })
 })
+
+describe("CREATE INDEX USING rejects non-identifier strings", () => {
+  const db = sumak({
+    dialect: pgDialect(),
+    schema: defineSchema({
+      tables: { users: { id: serial().primaryKey(), tags: text().notNull() } },
+    }),
+  })
+
+  it("accepts bare identifier (btree, gin, gist)", () => {
+    const node = ddl(db).createIndex("idx").on("users").column("tags").using("gin").build()
+    const r = compileDDL(db, node)
+    expect(r.sql).toContain("USING gin")
+  })
+
+  it("rejects attacker-controlled strings with extra statements", () => {
+    const node = ddl(db)
+      .createIndex("idx")
+      .on("users")
+      .column("tags")
+      .using("btree; DROP TABLE users--")
+      .build()
+    expect(() => compileDDL(db, node)).toThrow()
+  })
+})

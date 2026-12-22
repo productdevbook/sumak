@@ -81,3 +81,45 @@ describe("values() with an array of rows", () => {
     expect(node.values).toHaveLength(100_000)
   })
 })
+
+describe("INSERT values() rows of different shapes stay aligned", () => {
+  const schema = defineSchema({
+    tables: {
+      users: { id: serial().primaryKey(), name: text().notNull(), age: integer() },
+    },
+  })
+  const db = sumak({ dialect: pgDialect(), schema })
+
+  it("a row missing a column gets DEFAULT there, not a shifted value", () => {
+    const q = db.insertInto("users").values({ name: "A", age: 10 }).values({ name: "B" }).toSQL()
+    expect(q.sql).toBe('INSERT INTO "users" ("name", "age") VALUES ($1, $2), ($3, DEFAULT)')
+    expect(q.params).toEqual(["A", 10, "B"])
+  })
+
+  it("two rows with different key order line up by column name", () => {
+    const q = db
+      .insertInto("users")
+      .values({ name: "A", age: 10 })
+      .values({ age: 20, name: "B" })
+      .toSQL()
+    expect(q.sql).toBe('INSERT INTO "users" ("name", "age") VALUES ($1, $2), ($3, $4)')
+    expect(q.params).toEqual(["A", 10, "B", 20])
+  })
+
+  it("SQLite has no DEFAULT in VALUES, so differing shapes throw", () => {
+    const sqlite = sumak({ dialect: sqliteDialect(), schema })
+    expect(() =>
+      sqlite.insertInto("users").values({ name: "A", age: 10 }).values({ name: "B" }).toSQL(),
+    ).toThrow(/rows that omit different columns/)
+  })
+
+  it("two rows with same keys in same order — OK", () => {
+    const q = db
+      .insertInto("users")
+      .values({ name: "A", age: 10 })
+      .values({ name: "B", age: 20 })
+      .toSQL()
+    expect(q.sql).toContain("VALUES")
+    expect(q.params).toEqual(["A", 10, "B", 20])
+  })
+})

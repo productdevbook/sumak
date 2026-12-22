@@ -1,6 +1,5 @@
 import type {
   ASTNode,
-  CTENode,
   DeleteNode,
   InsertNode,
   MergeNode,
@@ -9,7 +8,7 @@ import type {
   UpdateNode,
 } from "../ast/nodes.ts"
 import type { TclNode } from "../ast/tcl-nodes.ts"
-import { ASTWalker } from "../ast/walker.ts"
+import { CteWalker } from "../ast/walker.ts"
 import { InvalidArgumentError } from "../errors.ts"
 import type { CompiledQuery } from "../types.ts"
 import type { QueryOperation } from "./types.ts"
@@ -50,44 +49,36 @@ function nameOf(ref: TableRefNode): string {
 
 type Statement = SelectNode | InsertNode | UpdateNode | DeleteNode | MergeNode
 
-class Tables extends ASTWalker {
+class Tables extends CteWalker<ReadonlySet<string>> {
   readonly names = new Set<string>()
   crossTenantReason: string | undefined
-  #ctes: ReadonlySet<string> = new Set()
-  readonly #visible = new WeakMap<CTENode, ReadonlySet<string>>()
+
+  constructor() {
+    super(new Set())
+  }
 
   #source(ref: { readonly type: string } | undefined): void {
     if (ref?.type !== "table_ref") return
     const table = ref as TableRefNode
-    if (table.schema === undefined && this.#ctes.has(table.name)) return
+    if (table.schema === undefined && this.ctes.has(table.name)) return
     this.names.add(nameOf(table))
   }
 
   #within<N extends Statement>(node: N, visit: () => N): N {
-    const outer = this.#ctes
+    const outer = this.ctes
     // One RECURSIVE keyword covers the whole list, so then every name is visible to every query.
     const recursive = node.ctes.some((cte) => cte.recursive)
     const all = new Set([...outer, ...node.ctes.map((cte) => cte.name)])
     let before = outer
     for (const cte of node.ctes) {
-      this.#visible.set(cte, recursive ? all : before)
+      this.visible.set(cte, recursive ? all : before)
       before = new Set([...before, cte.name])
     }
-    this.#ctes = all
+    this.ctes = all
     try {
       return visit()
     } finally {
-      this.#ctes = outer
-    }
-  }
-
-  override visitCTE(cte: CTENode): CTENode {
-    const outer = this.#ctes
-    this.#ctes = this.#visible.get(cte) ?? outer
-    try {
-      return super.visitCTE(cte)
-    } finally {
-      this.#ctes = outer
+      this.ctes = outer
     }
   }
 

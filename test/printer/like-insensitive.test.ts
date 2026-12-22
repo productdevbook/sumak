@@ -5,7 +5,7 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
-import { text } from "../../src/schema/column.ts"
+import { text, serial } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
@@ -60,5 +60,70 @@ describe("like() with insensitive", () => {
 
   it("points at like() on sqlite", () => {
     expect(() => where("sqlite", {})).toThrow(/like\(\), which already ignores ASCII case/)
+  })
+})
+
+describe("ILIKE per dialect", () => {
+  it("MySQL: ILIKE is LIKE on both sides lower-cased", () => {
+    const db = sumak({
+      dialect: mysqlDialect(),
+      schema: defineSchema({
+        tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      }),
+    })
+    expect(
+      db
+        .selectFrom("users")
+        .where(({ users }) => users.name.like("%alice%", { insensitive: true }))
+        .select("id")
+        .toSQL().sql,
+    ).toBe("SELECT `id` FROM `users` WHERE (LOWER(`name`) LIKE LOWER(?))")
+  })
+
+  it("SQLite: ILIKE throws (LIKE is ASCII case-insensitive by default)", () => {
+    const db = sumak({
+      dialect: sqliteDialect(),
+      schema: defineSchema({
+        tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      }),
+    })
+    expect(() =>
+      db
+        .selectFrom("users")
+        .where(({ users }) => users.name.like("%alice%", { insensitive: true }))
+        .select("id")
+        .toSQL(),
+    ).toThrow(UnsupportedDialectFeatureError)
+  })
+
+  it("MSSQL: ILIKE is LIKE on both sides lower-cased", () => {
+    const db = sumak({
+      dialect: mssqlDialect(),
+      schema: defineSchema({
+        tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      }),
+    })
+    expect(
+      db
+        .selectFrom("users")
+        .where(({ users }) => users.name.like("%alice%", { insensitive: true }))
+        .select("id")
+        .toSQL().sql,
+    ).toBe("SELECT [id] FROM [users] WHERE (LOWER([name]) LIKE LOWER(@p0))")
+  })
+
+  it("PG: ILIKE works natively", () => {
+    const db = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({
+        tables: { users: { id: serial().primaryKey(), name: text().notNull() } },
+      }),
+    })
+    const r = db
+      .selectFrom("users")
+      .where(({ users }) => users.name.like("%alice%", { insensitive: true }))
+      .select("id")
+      .toSQL()
+    expect(r.sql).toContain("ILIKE")
   })
 })

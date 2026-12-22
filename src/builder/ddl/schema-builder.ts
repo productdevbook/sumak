@@ -16,12 +16,7 @@ import {
   DropDomainBuilder,
   DropTypeBuilder,
 } from "./custom-types.ts"
-import {
-  DropIndexBuilder,
-  DropTableBuilder,
-  DropViewBuilder,
-  TruncateTableBuilder,
-} from "./drop.ts"
+import { DropIndexBuilder, DropTableBuilder, DropViewBuilder } from "./drop.ts"
 import { CreateExtensionBuilder, DropExtensionBuilder } from "./extension.ts"
 import { CreateFunctionBuilder, DropFunctionBuilder } from "./function.ts"
 import { LockTableBuilder } from "./lock-table.ts"
@@ -97,10 +92,6 @@ export class SchemaBuilder {
    */
   refreshMaterializedView(name: string, schema?: string): RefreshMaterializedViewBuilder {
     return new RefreshMaterializedViewBuilder(name, schema)
-  }
-
-  truncateTable(table: string, schema?: string): TruncateTableBuilder {
-    return new TruncateTableBuilder(table, schema)
   }
 
   /**

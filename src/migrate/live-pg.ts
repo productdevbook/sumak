@@ -13,6 +13,8 @@ import { InvalidConfigError } from "../errors.ts"
 import { matchingNamespaces } from "../introspect/pg-namespaces.ts"
 import { introspectPgObjects } from "../introspect/pg-objects.ts"
 import { readGrantRows, readRoleRows } from "../introspect/pg-roles.ts"
+import { sequenceRows } from "../introspect/pg-sequences.ts"
+import type { SequenceRow } from "../introspect/pg-sequences.ts"
 import type {
   IntrospectedEnum,
   IntrospectedFunction,
@@ -790,7 +792,7 @@ function mergeObjects(
   return { enums, views, functions, triggers, rls, policies }
 }
 
-function liveSequenceDef(row: SequenceRow, ownedBy: string | undefined): SequenceDef {
+function liveSequenceDef(row: LiveSequenceRow, ownedBy: string | undefined): SequenceDef {
   return {
     __brand: "sumak.sequence",
     as: row.type as SequenceType,
@@ -868,16 +870,7 @@ function mergeRoles(
   return roles
 }
 
-interface SequenceRow {
-  ns: string
-  name: string
-  type: string
-  start: string
-  inc: string
-  min: string
-  max: string
-  cache: string
-  cycle: boolean
+interface LiveSequenceRow extends SequenceRow {
   owned: boolean
 }
 
@@ -886,21 +879,15 @@ async function readSequences(
   namespaces: readonly string[],
   qualify: Qualify,
 ): Promise<LiveSequence[]> {
-  const rows = (await driver.query(
-    `SELECT n.nspname AS ns, c.relname AS name, format_type(sq.seqtypid, NULL) AS type,
-            sq.seqstart::text AS start, sq.seqincrement::text AS inc, sq.seqmin::text AS min,
-            sq.seqmax::text AS max, sq.seqcache::text AS cache, sq.seqcycle AS cycle,
+  const rows = await sequenceRows<LiveSequenceRow>(
+    driver,
+    namespaces,
+    notExtensionOwned("c"),
+    `,
             EXISTS (SELECT 1 FROM pg_depend d
                      WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
-                       AND d.refclassid = 'pg_class'::regclass AND d.deptype IN ('a', 'i')) AS owned
-       FROM pg_class c
-       JOIN pg_namespace n ON n.oid = c.relnamespace
-       JOIN pg_sequence sq ON sq.seqrelid = c.oid
-      WHERE c.relkind = 'S' AND n.nspname IN (${namespaces.map((_, i) => `$${i + 1}`).join(", ")})
-        AND ${notExtensionOwned("c")}
-      ORDER BY n.nspname, c.relname`,
-    [...namespaces],
-  )) as unknown as SequenceRow[]
+                       AND d.refclassid = 'pg_class'::regclass AND d.deptype IN ('a', 'i')) AS owned`,
+  )
   return rows.map((r) => ({
     key: qualify(r.ns, r.name),
     def: liveSequenceDef(r, undefined),

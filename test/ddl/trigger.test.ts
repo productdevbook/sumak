@@ -1,7 +1,6 @@
 import type { PGlite } from "@electric-sql/pglite"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { typedLit } from "../../src/ast/typed-expression.ts"
 import {
   arg,
   createFunction,
@@ -19,6 +18,7 @@ import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { sql } from "../../src/query/sql.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { typedLit } from "../helpers/typed-expression.ts"
 import { pgliteDriver } from "../integration/pglite-driver.ts"
 import { sharedPglite } from "../integration/shared-pglite.ts"
 

@@ -1,9 +1,4 @@
-import type {
-  DropIndexNode,
-  DropTableNode,
-  DropViewNode,
-  TruncateTableNode,
-} from "../../ast/ddl-nodes.ts"
+import type { DropIndexNode, DropTableNode, DropViewNode } from "../../ast/ddl-nodes.ts"
 import type { TableRefNode } from "../../ast/nodes.ts"
 
 // ── DROP TABLE ──
@@ -101,43 +96,6 @@ export class DropViewBuilder {
 
   build(): DropViewNode {
     return { ...this.node }
-  }
-}
-
-// ── TRUNCATE TABLE ──
-//
-// The richer multi-table / `ONLY` / `CONTINUE IDENTITY` / `RESTRICT`
-// surface lives in {@link ../truncate.ts}'s `TruncateBuilder`. The
-// thin builder kept here is the legacy single-table entry point exposed
-// via `ddl(db).truncateTable(name)` — it stays for backwards
-// compatibility, and forwards to the same AST node shape (`tables` is
-// always a single-element array).
-
-/** @experimental */
-export class TruncateTableBuilder {
-  private readonly node: TruncateTableNode
-
-  constructor(table: string, schema?: string) {
-    const ref: TableRefNode = { type: "table_ref", name: table, schema }
-    this.node = { type: "truncate_table", tables: [ref] }
-  }
-
-  private clone(patch: Partial<TruncateTableNode>): TruncateTableBuilder {
-    const first = this.node.tables[0]!
-    const next = new TruncateTableBuilder(first.name, first.schema)
-    return Object.assign(next, { node: { ...this.node, ...patch } }) as TruncateTableBuilder
-  }
-
-  cascade(): TruncateTableBuilder {
-    return this.clone({ cascade: true })
-  }
-
-  restartIdentity(): TruncateTableBuilder {
-    return this.clone({ restartIdentity: true })
-  }
-
-  build(): TruncateTableNode {
-    return { ...this.node, tables: this.node.tables.map((t) => ({ ...t })) }
   }
 }
 

@@ -13,7 +13,8 @@ import type {
   UpdateNode,
   ValuesClauseNode,
 } from "../ast/nodes.ts"
-import { ASTWalker } from "../ast/walker.ts"
+import { outputName } from "../ast/output-name.ts"
+import { CteWalker } from "../ast/walker.ts"
 import { InvalidQueryError } from "../errors.ts"
 import type { NameMap, TableNames } from "../schema/name-map.ts"
 import {
@@ -29,23 +30,6 @@ type Outputs = ReadonlySet<string>
 type Scope = ScopeOf<TableNames, Outputs>
 type Ctes = ReadonlyMap<string, Outputs>
 type Ref = Parameters<typeof scopeOf>[0][number]
-
-/** The name an item of a select list gives its column, when it gives one. */
-export function outputName(expr: ExpressionNode): string | undefined {
-  switch (expr.type) {
-    case "column_ref":
-      return expr.alias ?? expr.column
-    case "aliased_expr":
-    case "function_call":
-    case "window_function":
-    case "json_access":
-    case "date_interval":
-    case "full_text_search":
-      return expr.alias
-    default:
-      return undefined
-  }
-}
 
 /** The columns SEARCH and CYCLE add to a recursive CTE. */
 export function addedColumns(cte: Pick<CTENode, "search" | "cycle">): string[] {
@@ -98,19 +82,17 @@ function columnNamed(items: readonly ExpressionNode[], name: string): ColumnRefN
 
 const STAR: ExpressionNode = Object.freeze({ type: "star" })
 
-class Mapper extends ASTWalker {
+class Mapper extends CteWalker<Ctes> {
   readonly #tables: NameMap["tables"]
   #scopes: Scope[] = []
   #aliases: Outputs[] = []
-  #ctes: Ctes = new Map()
-  readonly #visible = new WeakMap<CTENode, Ctes>()
   readonly #setOrder = new WeakSet<OrderByNode>()
   readonly #ownOrder = new WeakMap<OrderByNode, readonly ExpressionNode[]>()
   #outputName = false
   #outputColumn: ColumnRefNode | undefined
 
   constructor(names: NameMap, self?: string) {
-    super()
+    super(new Map())
     this.#tables = names.tables
     const own = self === undefined ? undefined : names.tables[self]
     if (self !== undefined && own !== undefined) {
@@ -157,7 +139,7 @@ class Mapper extends ASTWalker {
       const before: Ctes = cte.recursive
         ? new Map([...visible, [cte.name, new Set<string>()]])
         : visible
-      this.#visible.set(cte, before)
+      this.visible.set(cte, before)
       visible = new Map([
         ...visible,
         [cte.name, new Set([...this.#outputsOf(cte.query, before), ...addedColumns(cte)])],
@@ -264,9 +246,9 @@ class Mapper extends ASTWalker {
     refs: readonly Ref[],
     run: (scope: Scope, ctes: Ctes) => N,
   ): N {
-    const outer = this.#ctes
+    const outer = this.ctes
     const ctes = this.#ctesOf(node, outer)
-    this.#ctes = ctes
+    this.ctes = ctes
     try {
       const scope = scopeOf(
         refs,
@@ -278,17 +260,7 @@ class Mapper extends ASTWalker {
       )
       return run(scope, ctes)
     } finally {
-      this.#ctes = outer
-    }
-  }
-
-  override visitCTE(cte: CTENode): CTENode {
-    const outer = this.#ctes
-    this.#ctes = this.#visible.get(cte) ?? outer
-    try {
-      return super.visitCTE(cte)
-    } finally {
-      this.#ctes = outer
+      this.ctes = outer
     }
   }
 

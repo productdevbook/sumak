@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { compileDDL, ddl } from "../../src/ddl.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
-import { serial, text } from "../../src/schema/column.ts"
+import { serial, text, integer } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 
@@ -287,5 +287,31 @@ describe("CREATE VIEW", () => {
   it("throws with a helpful error if AS SELECT is missing", () => {
     const node = ddl(db).createView("broken").build()
     expect(() => compileDDL(db, node)).toThrow(/AS SELECT/)
+  })
+})
+
+describe("DDL CREATE TABLE AS SELECT merges SELECT params", () => {
+  it("params from the inner SELECT survive into the compiled DDL", () => {
+    const db = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({
+        tables: {
+          users: {
+            id: serial().primaryKey(),
+            age: integer(),
+          },
+        },
+      }),
+    })
+    const asSelect = db
+      .selectFrom("users")
+      .where(({ users }) => users.age.gt(18))
+      .select("id")
+      .build()
+    const base = ddl(db).createTable("adults").addColumn("id", "integer").build()
+    const node = { ...base, asSelect }
+    const r = compileDDL(db, node)
+    expect(r.sql).toContain("CREATE TABLE")
+    expect(r.params).toEqual([18])
   })
 })

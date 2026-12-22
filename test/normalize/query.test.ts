@@ -2,13 +2,9 @@ import { describe, expect, it } from "vitest"
 
 import { and, col, eq, lit } from "../../src/ast/expression.ts"
 import type { BinaryOpNode, SelectNode } from "../../src/ast/nodes.ts"
-import {
-  createDeleteNode,
-  createSelectNode,
-  createUpdateNode,
-  tableRef,
-} from "../../src/ast/nodes.ts"
+import { createSelectNode, tableRef } from "../../src/ast/nodes.ts"
 import { normalizeQuery } from "../../src/normalize/query.ts"
+import { createDeleteNode, createUpdateNode } from "../helpers/nodes.ts"
 
 describe("normalizeQuery", () => {
   describe("SELECT normalization", () => {

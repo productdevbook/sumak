@@ -7,6 +7,7 @@ import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { diffSchemas } from "../../src/migrate/diff.ts"
+import { DDLPrinter } from "../../src/printer/ddl.ts"
 import { bigserial, serial } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { defineTable } from "../../src/schema/table.ts"
@@ -127,5 +128,60 @@ describe("mysql serial types", () => {
         constraints: [],
       }).sql,
     ).toBe("CREATE TABLE `t` (`id` int PRIMARY KEY AUTO_INCREMENT)")
+  })
+})
+
+describe("autoIncrement emits dialect-correct keyword", () => {
+  const node = {
+    type: "create_table" as const,
+    table: { type: "table_ref" as const, name: "users" },
+    columns: [
+      {
+        type: "column_definition" as const,
+        name: "id",
+        dataType: "INTEGER",
+        primaryKey: true,
+        autoIncrement: true,
+      },
+    ],
+    constraints: [],
+  }
+
+  it("PG rewrites INTEGER to SERIAL", () => {
+    const r = new DDLPrinter("pg").print(node)
+    expect(r.sql).toContain("SERIAL")
+    expect(r.sql).not.toContain("INTEGER")
+  })
+
+  it("MSSQL emits IDENTITY(1,1)", () => {
+    const r = new DDLPrinter("mssql").print(node)
+    expect(r.sql).toContain("IDENTITY(1,1)")
+  })
+
+  it("SQLite emits AUTOINCREMENT when combined with PK", () => {
+    const r = new DDLPrinter("sqlite").print(node)
+    expect(r.sql).toContain("AUTOINCREMENT")
+  })
+
+  it("MySQL emits AUTO_INCREMENT (unchanged)", () => {
+    const r = new DDLPrinter("mysql").print(node)
+    expect(r.sql).toContain("AUTO_INCREMENT")
+  })
+
+  it("PG BIGINT becomes BIGSERIAL", () => {
+    const bigNode = {
+      ...node,
+      columns: [
+        {
+          type: "column_definition" as const,
+          name: "id",
+          dataType: "BIGINT",
+          primaryKey: true,
+          autoIncrement: true,
+        },
+      ],
+    }
+    const r = new DDLPrinter("pg").print(bigNode)
+    expect(r.sql).toContain("BIGSERIAL")
   })
 })

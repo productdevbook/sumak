@@ -65,8 +65,6 @@ export type { SoftDeleteConfig } from "./context.ts"
 /** The context every write builder carries: the one `QueryContext`. */
 export type WriteContext = QueryContext
 
-export type WriteNode = InsertNode | UpdateNode | DeleteNode | MergeNode
-
 /** What `returning()` holds before it is called. */
 export type NoReturning = never
 

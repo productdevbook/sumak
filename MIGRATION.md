@@ -13,6 +13,7 @@ Eight guides, newest first: [0.9 to 1.0](#09-to-10), [0.8 to 0.9](#08-to-09), [0
   - [The operation of db.copyInto()](#the-operation-of-dbcopyinto)
   - [Names a database refuses](#names-a-database-refuses)
   - [Messages of a refused call](#messages-of-a-refused-call)
+  - [truncateTable() is truncate()](#truncatetable-is-truncate)
   - [New in 1.0](#new-in-10)
 - [0.8 to 0.9](#08-to-09)
   - [The config takes the sumak instance](#the-config-takes-the-sumak-instance)
@@ -341,6 +342,18 @@ A NUL character in a table, column or alias name throws `UnsafeInputError` when 
 ### Messages of a refused call
 
 Two type errors have another text, which matters only to a test that compares it. Joining a table twice names it: `"users" is already in this query: pass an alias`. A `selectAll()` that is refused shows its message as a missing property, as every other refusal does.
+
+### truncateTable() is truncate()
+
+`ddl(db).truncateTable()` and the class `TruncateTableBuilder` of `sumak/ddl` are gone. `truncate()` prints the same SQL, and takes the schema with the name:
+
+| Before                                     | After                                                   |
+| ------------------------------------------ | ------------------------------------------------------- |
+| `ddl(db).truncateTable("users")`           | `ddl(db).truncate("users")`                             |
+| `ddl(db).truncateTable("events", "audit")` | `ddl(db).truncate({ name: "events", schema: "audit" })` |
+| `TruncateTableBuilder`                     | `TruncateBuilder`                                       |
+
+`.cascade()` and `.restartIdentity()` stay as they are. `tsc` finds every call.
 
 ### New in 1.0
 

@@ -15,9 +15,7 @@ import { sharedPglite } from "./shared-pglite.ts"
 
 // Plugin behaviour against a real Postgres. These tests catch the
 // class of bug where the generated SQL looks right to a string match
-// but the driver rejects it — the kind of thing the audit rounds #3–#24
-// kept catching after release. Putting them in front of pglite means
-// every pre-release run proves the plugins actually work.
+// but the driver rejects it.
 
 let pg: PGlite
 

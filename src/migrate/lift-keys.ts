@@ -15,13 +15,12 @@ import type { ColumnDef } from "../schema/column.ts"
 import { joinTableKey } from "../schema/table-key.ts"
 import type { NormalizedTable } from "../schema/table.ts"
 import { primaryKeyName } from "../utils/constraint-name.ts"
+import { derivedConstraints, materializeConstraints } from "./constraints.ts"
 import {
   columnDefinitionFromBuilder,
   createIndexFromDef,
   defaultNodeFromDef,
-  derivedConstraints,
   dropIndexNode,
-  materializeConstraints,
   shapeOf,
   tableRefOf,
 } from "./diff.ts"

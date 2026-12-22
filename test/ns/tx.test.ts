@@ -5,6 +5,7 @@ import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { sqliteDialect } from "../../src/dialect/sqlite.ts"
 import type { Dialect } from "../../src/dialect/types.ts"
+import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
 import { tx } from "../../src/index.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
@@ -114,6 +115,41 @@ describe("tx namespace — MSSQL", () => {
   it("setTransaction supports SNAPSHOT isolation", () => {
     expect(db.compile(tx.setTransaction({ isolation: "SNAPSHOT" })).sql).toBe(
       "SET TRANSACTION ISOLATION LEVEL SNAPSHOT",
+    )
+  })
+})
+
+describe("BEGIN isolation guards", () => {
+  it("MSSQL rejects BEGIN ISOLATION with a pointer at setTransaction()", () => {
+    const db = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
+    expect(() => db.compile(tx.begin({ isolation: "SNAPSHOT" }))).toThrow(/tx\.setTransaction/)
+  })
+
+  it("MySQL rejects BEGIN ISOLATION", () => {
+    const db = sumak({ dialect: mysqlDialect(), schema: defineSchema({ tables: {} }) })
+    expect(() => db.compile(tx.begin({ isolation: "SERIALIZABLE" }))).toThrow(
+      UnsupportedDialectFeatureError,
+    )
+  })
+})
+
+describe("COMMIT / ROLLBACK AND CHAIN dialect guards", () => {
+  it("MSSQL throws on COMMIT AND CHAIN", () => {
+    const db = sumak({ dialect: mssqlDialect(), schema: defineSchema({ tables: {} }) })
+    expect(() => db.compile(tx.commit({ chain: true }))).toThrow(UnsupportedDialectFeatureError)
+  })
+
+  it("SQLite throws on ROLLBACK AND CHAIN", () => {
+    const db = sumak({ dialect: sqliteDialect(), schema: defineSchema({ tables: {} }) })
+    expect(() => db.compile(tx.rollback({ chain: true }))).toThrow(UnsupportedDialectFeatureError)
+  })
+})
+
+describe("setTransaction SNAPSHOT isolation", () => {
+  it("PG rejects SNAPSHOT isolation (not a PG isolation level)", () => {
+    const db = sumak({ dialect: pgDialect(), schema: defineSchema({ tables: {} }) })
+    expect(() => db.compile(tx.setTransaction({ isolation: "SNAPSHOT" as any }))).toThrow(
+      UnsupportedDialectFeatureError,
     )
   })
 })

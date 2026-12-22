@@ -19,6 +19,7 @@ import type {
   ValuesClauseNode,
 } from "../ast/nodes.ts"
 import { QueryFlags } from "../ast/nodes.ts"
+import { outputName } from "../ast/output-name.ts"
 import { unwrapPredicate } from "../ast/typed-expression.ts"
 import type { CompiledQueryFn, PlaceholderMarker } from "../builder/compiled.ts"
 import { ExplainBuilder } from "../builder/explain.ts"
@@ -86,7 +87,6 @@ import { deepFreeze } from "./freeze.ts"
 import type { Gate, Needs } from "./gate.ts"
 import type { ScopeRef, ScopeSource, VisibleCte } from "./known-columns.ts"
 import { assertColumnNames, scopeSources } from "./known-columns.ts"
-import { outputName } from "./map-names.ts"
 import {
   beyond,
   cursorOf,

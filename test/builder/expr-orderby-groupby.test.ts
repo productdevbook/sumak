@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { count, lower } from "../../src/pg.ts"
 import { val } from "../../src/query/expression.ts"
@@ -79,5 +80,45 @@ describe("groupBy with Expression", () => {
     expect(q.sql).toContain("GROUP BY")
     expect(q.sql).toContain('"dept"')
     expect(q.sql).toContain("LOWER(")
+  })
+})
+
+describe("orderBy embedded direction detection", () => {
+  it("SELECT orderBy('price DESC') throws with a helpful message", () => {
+    const db = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({ tables: { t: { id: serial().primaryKey(), price: integer() } } }),
+    })
+    expect(() =>
+      db
+        .selectFrom("t")
+        .select("id")
+        .orderBy("price DESC" as any),
+    ).toThrow(/may not contain spaces/)
+  })
+
+  it("DELETE orderBy('price DESC') throws with a helpful message", () => {
+    const db = sumak({
+      dialect: mysqlDialect(),
+      schema: defineSchema({ tables: { t: { id: serial().primaryKey(), price: integer() } } }),
+    })
+    expect(() => db.deleteFrom("t").orderBy("price DESC" as any)).toThrow(/may not contain spaces/)
+  })
+
+  it("UPDATE orderBy('price DESC') throws with a helpful message", () => {
+    const db = sumak({
+      dialect: mysqlDialect(),
+      schema: defineSchema({ tables: { t: { id: serial().primaryKey(), price: integer() } } }),
+    })
+    expect(() => db.update("t").orderBy("price DESC" as any)).toThrow(/may not contain spaces/)
+  })
+
+  it("SELECT orderBy('price', 'DESC') works correctly", () => {
+    const db = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({ tables: { t: { id: serial().primaryKey(), price: integer() } } }),
+    })
+    const r = db.selectFrom("t").select("id").orderBy("id", "DESC").toSQL()
+    expect(r.sql).toContain('ORDER BY "id" DESC')
   })
 })

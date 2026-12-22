@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest"
 
 import type { DDLNode } from "../../src/ast/ddl-nodes.ts"
-import { typedAdd, typedLit } from "../../src/ast/typed-expression.ts"
 import { createFunction, arg } from "../../src/builder/ddl/function.ts"
 import { createTrigger } from "../../src/builder/ddl/trigger.ts"
 import { compileDDL } from "../../src/ddl.ts"
@@ -13,6 +12,7 @@ import { planMigration } from "../../src/migrate/runner.ts"
 import { integer, serial } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { typedAdd, typedLit } from "../helpers/typed-expression.ts"
 
 const tables = { items: { id: serial().primaryKey(), qty: integer() } }
 

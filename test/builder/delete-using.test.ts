@@ -1,10 +1,18 @@
 import { describe, expect, it } from "vitest"
 
+import { col, eq } from "../../src/ast/expression.ts"
+import type { DeleteNode, JoinNode } from "../../src/ast/nodes.ts"
+import { tableRef } from "../../src/ast/nodes.ts"
 import { mysqlDialect } from "../../src/dialect/mysql.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
+import { MssqlPrinter } from "../../src/printer/mssql.ts"
+import { MysqlPrinter } from "../../src/printer/mysql.ts"
+import { PgPrinter } from "../../src/printer/pg.ts"
+import { SqlitePrinter } from "../../src/printer/sqlite.ts"
 import { integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { createDeleteNode, deleteNode } from "../helpers/nodes.ts"
 
 const schema = defineSchema({
   tables: {
@@ -79,5 +87,121 @@ describe("JOIN in UPDATE (MySQL pattern)", () => {
       .allRows()
       .toSQL()
     expect(q.sql).toContain("LEFT JOIN")
+  })
+})
+
+describe("MySQL DELETE with JOIN emits correct multi-table form", () => {
+  const deleteOrders = (extra: Partial<DeleteNode>, alias?: string): DeleteNode => ({
+    ...createDeleteNode(tableRef("orders", alias)),
+    ...extra,
+  })
+  const joinUsers = (target: string): JoinNode => ({
+    type: "join",
+    joinType: "INNER",
+    table: tableRef("users"),
+    on: eq(col("id", "users"), col("user_id", target)),
+  })
+
+  it("`DELETE t FROM t INNER JOIN u …` (not DELETE FROM t INNER JOIN)", () => {
+    const node = deleteOrders({ joins: [joinUsers("orders")] })
+    const r = new MysqlPrinter().print(node)
+    expect(r.sql).toMatch(/^DELETE `orders` FROM `orders` INNER JOIN/)
+  })
+
+  it("DELETE ... USING is a CROSS JOIN on MySQL", () => {
+    const node = deleteOrders({ using: tableRef("users") })
+    expect(new MysqlPrinter().print(node).sql).toBe(
+      "DELETE `orders` FROM `orders` CROSS JOIN `users`",
+    )
+  })
+
+  it("aliased target: DELETE o FROM orders AS o INNER JOIN …", () => {
+    const node = deleteOrders({ joins: [joinUsers("o")] }, "o")
+    const r = new MysqlPrinter().print(node)
+    // Target identifier in DELETE must match the alias, not the bare name.
+    expect(r.sql).toMatch(/^DELETE `o` FROM `orders` AS `o` INNER JOIN/)
+  })
+
+  it("SQLite multi-table DELETE (USING or JOIN) is an EXISTS", () => {
+    const node1 = deleteOrders({ using: tableRef("users") })
+    expect(new SqlitePrinter().print(node1).sql).toBe(
+      'DELETE FROM "orders" WHERE EXISTS (SELECT 1 FROM "users")',
+    )
+    const node2 = deleteOrders({ joins: [joinUsers("orders")] })
+    expect(new SqlitePrinter().print(node2).sql).toBe(
+      'DELETE FROM "orders" WHERE EXISTS (SELECT 1 FROM "users" WHERE ("users"."id" = "orders"."user_id"))',
+    )
+  })
+})
+
+describe("MSSQL DELETE with JOIN uses correct multi-table syntax", () => {
+  it("emits `DELETE <target> FROM <target> <joins>`", () => {
+    const node = {
+      ...deleteNode("users"),
+      joins: [
+        {
+          type: "join" as const,
+          joinType: "INNER" as const,
+          table: { type: "table_ref" as const, name: "orders" },
+          on: eq(col("id", "users"), col("user_id", "orders")),
+        },
+      ],
+    }
+    const r = new MssqlPrinter().print(node)
+    expect(r.sql).toMatch(/^DELETE \[users\] FROM \[users\] INNER JOIN/)
+    expect(r.sql).not.toContain("DELETE FROM [users] INNER JOIN")
+  })
+
+  it("aliased target: DELETE [o] FROM [orders] AS [o]", () => {
+    const node = {
+      ...deleteNode("orders"),
+      table: { type: "table_ref" as const, name: "orders", alias: "o" },
+      joins: [
+        {
+          type: "join" as const,
+          joinType: "INNER" as const,
+          table: { type: "table_ref" as const, name: "users" },
+          on: eq(col("id", "users"), col("user_id", "o")),
+        },
+      ],
+    }
+    const r = new MssqlPrinter().print(node)
+    expect(r.sql).toMatch(/^DELETE \[o\] FROM \[orders\] AS \[o\] INNER JOIN/)
+  })
+
+  it("prints `USING` as a CROSS JOIN on MSSQL", () => {
+    const node = { ...deleteNode("orders"), using: { type: "table_ref" as const, name: "users" } }
+    expect(new MssqlPrinter().print(node).sql).toBe(
+      "DELETE [orders] FROM [orders] CROSS JOIN [users]",
+    )
+  })
+})
+
+describe("PG DELETE with JOIN moves the join to USING", () => {
+  it("prints innerJoin on DELETE for pg dialect", () => {
+    const node = {
+      ...deleteNode("orders"),
+      joins: [
+        {
+          type: "join" as const,
+          joinType: "INNER" as const,
+          table: { type: "table_ref" as const, name: "customers" },
+          on: eq(col("customer_id", "orders"), col("id", "customers")),
+        },
+      ],
+    }
+    expect(new PgPrinter().print(node).sql).toBe(
+      'DELETE FROM "orders" USING "customers" WHERE ("orders"."customer_id" = "customers"."id")',
+    )
+  })
+
+  it("DELETE ... USING still works on pg", () => {
+    const node = {
+      ...deleteNode("orders"),
+      using: { type: "table_ref" as const, name: "customers" },
+      where: eq(col("customer_id", "orders"), col("id", "customers")),
+    }
+    const r = new PgPrinter().print(node)
+    expect(r.sql).toContain("USING")
   })
 })

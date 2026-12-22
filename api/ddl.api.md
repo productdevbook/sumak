@@ -3650,7 +3650,6 @@ export declare class SchemaBuilder {
    * ```
    */
   refreshMaterializedView(name: string, schema?: string): RefreshMaterializedViewBuilder;
-  truncateTable(table: string, schema?: string): TruncateTableBuilder;
   /**
    * Multi-table TRUNCATE entry point — exposes the full PG grammar
    * (`ONLY`, `RESTART IDENTITY` / `CONTINUE IDENTITY`, `CASCADE` /
@@ -4254,23 +4253,6 @@ export type TruncateTableArg = string | {
   name: string;
   schema?: string;
 };
-````
-
-## TruncateTableBuilder
-
-- stability: experimental
-- declared in: dist/builder/ddl/drop.d.mts
-
-````ts
-/** @experimental */
-export declare class TruncateTableBuilder {
-  private readonly node;
-  constructor(table: string, schema?: string);
-  private clone;
-  cascade(): TruncateTableBuilder;
-  restartIdentity(): TruncateTableBuilder;
-  build(): TruncateTableNode;
-}
 ````
 
 ## TruncateTableNode

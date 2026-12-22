@@ -69,26 +69,26 @@ describe("cast()", () => {
 
 describe("TRUNCATE TABLE", () => {
   it("basic TRUNCATE", () => {
-    const node = ddl(db).truncateTable("users").build()
+    const node = ddl(db).truncate("users").build()
     const q = compileDDL(db, node)
     expect(q.sql).toContain("TRUNCATE TABLE")
     expect(q.sql).toContain('"users"')
   })
 
   it("TRUNCATE with CASCADE", () => {
-    const node = ddl(db).truncateTable("users").cascade().build()
+    const node = ddl(db).truncate("users").cascade().build()
     const q = compileDDL(db, node)
     expect(q.sql).toContain("CASCADE")
   })
 
   it("TRUNCATE with RESTART IDENTITY", () => {
-    const node = ddl(db).truncateTable("users").restartIdentity().build()
+    const node = ddl(db).truncate("users").restartIdentity().build()
     const q = compileDDL(db, node)
     expect(q.sql).toContain("RESTART IDENTITY")
   })
 
   it("TRUNCATE with RESTART IDENTITY CASCADE", () => {
-    const node = ddl(db).truncateTable("users").restartIdentity().cascade().build()
+    const node = ddl(db).truncate("users").restartIdentity().cascade().build()
     const q = compileDDL(db, node)
     expect(q.sql).toContain("RESTART IDENTITY")
     expect(q.sql).toContain("CASCADE")

@@ -15,15 +15,8 @@ import type {
   UniqueDef,
 } from "../schema/table.ts"
 import type { SQLDialect } from "../types.ts"
-import {
-  isMarkedLive,
-  markLive,
-  MigrationRenameError,
-  normalizeSchema,
-  sameType,
-  splitSchema,
-  tableRefOf,
-} from "./diff.ts"
+import { isMarkedLive, markLive } from "./constraints.ts"
+import { MigrationRenameError, normalizeSchema, sameType, splitSchema, tableRefOf } from "./diff.ts"
 import type { DiffOptions, SchemaLike } from "./diff.ts"
 import { isInvalidIndex, markInvalidIndex } from "./online.ts"
 import type { RlsMap } from "./schema-policies.ts"

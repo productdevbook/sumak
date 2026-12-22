@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest"
 
+import type { MergeNode } from "../../src/ast/nodes.ts"
+import { pgDialect } from "../../src/dialect/pg.ts"
+import { UnsupportedDialectFeatureError } from "../../src/errors.ts"
+import { MysqlPrinter } from "../../src/printer/mysql.ts"
+import { SqlitePrinter } from "../../src/printer/sqlite.ts"
+import { serial, text } from "../../src/schema/column.ts"
+import { defineSchema } from "../../src/schema/define-schema.ts"
+import { sumak } from "../../src/sumak.ts"
+import { createMergeNode } from "../helpers/nodes.ts"
 import { expectWrite, roots } from "./write-fixture.ts"
 
 describe("MERGE SQL on every dialect", () => {
@@ -395,5 +404,49 @@ describe("MERGE builder", () => {
         // @ts-expect-error the target row does not exist in WHEN NOT MATCHED
         .insert(({ users }) => ({ name: users.name, age: 1, tenant_id: 1 })),
     ).toThrow('"users" is not a table in scope here')
+  })
+})
+
+describe("MERGE WHEN MATCHED UPDATE with empty set", () => {
+  it("throws instead of emitting `UPDATE SET ` with no columns", () => {
+    const db = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({
+        tables: {
+          users: { id: serial().primaryKey(), name: text().notNull() },
+          staging: { id: serial().primaryKey(), name: text().notNull() },
+        },
+      }),
+    })
+    const m = db
+      .mergeInto("users")
+      .using("staging", "s", ({ users, s }) => users.id.eq(s.id))
+      .whenMatched()
+    expect(() => m.update({})).toThrow(/at least one column/)
+  })
+})
+
+describe("MERGE is rejected on MySQL and SQLite", () => {
+  const makeMerge = (): MergeNode => {
+    const m = createMergeNode(
+      { type: "table_ref", name: "t" },
+      { type: "table_ref", name: "s" },
+      "s",
+      { type: "literal", value: true },
+    )
+    m.whens.push({
+      type: "matched",
+      action: "update",
+      set: [{ column: "x", value: { type: "literal", value: 1 } }],
+    })
+    return m
+  }
+
+  it("MySQL MERGE throws", () => {
+    expect(() => new MysqlPrinter().print(makeMerge())).toThrow(UnsupportedDialectFeatureError)
+  })
+
+  it("SQLite MERGE throws", () => {
+    expect(() => new SqlitePrinter().print(makeMerge())).toThrow(UnsupportedDialectFeatureError)
   })
 })

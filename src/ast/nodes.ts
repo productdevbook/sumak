@@ -637,11 +637,6 @@ export interface CteCycle {
   using: string
 }
 
-export interface WindowNode {
-  partitionBy: ExpressionNode[]
-  orderBy: OrderByNode[]
-}
-
 export type LockMode = "UPDATE" | "SHARE" | "NO KEY UPDATE" | "KEY SHARE"
 
 export interface LockClause {
@@ -938,25 +933,6 @@ export interface MergeNode {
 }
 
 /** @internal */
-export function createMergeNode(
-  target: TableRefNode,
-  source: TableRefNode | SubqueryNode,
-  sourceAlias: string,
-  on: ExpressionNode,
-): MergeNode {
-  return {
-    type: "merge",
-    target,
-    source,
-    sourceAlias,
-    on,
-    whens: [],
-    returning: [],
-    ctes: [],
-  }
-}
-
-/** @internal */
 export function tableRef(name: string, alias?: string, schema?: string): TableRefNode {
   return Object.freeze({ type: "table_ref" as const, name, alias, schema })
 }
@@ -971,40 +947,5 @@ export function createSelectNode(): SelectNode {
     groupBy: [],
     orderBy: [],
     ctes: [],
-  }
-}
-
-/** @internal */
-export function createInsertNode(table: TableRefNode): InsertNode {
-  return {
-    type: "insert",
-    table,
-    columns: [],
-    values: [],
-    returning: [],
-    ctes: [],
-  }
-}
-
-/** @internal */
-export function createUpdateNode(table: TableRefNode): UpdateNode {
-  return {
-    type: "update",
-    table,
-    set: [],
-    returning: [],
-    joins: [],
-    ctes: [],
-  }
-}
-
-/** @internal */
-export function createDeleteNode(table: TableRefNode): DeleteNode {
-  return {
-    type: "delete",
-    table,
-    returning: [],
-    ctes: [],
-    joins: [],
   }
 }

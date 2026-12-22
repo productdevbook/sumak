@@ -6,6 +6,7 @@ import type {
   SetOperation,
   TableRefNode,
 } from "../ast/nodes.ts"
+import { outputName } from "../ast/output-name.ts"
 import type { CodecTables } from "../query/param-codecs.ts"
 import { resolveColumn, scopeOf, statementRefs } from "../query/scope-resolve.ts"
 import type { Scope as ScopeOf } from "../query/scope-resolve.ts"
@@ -147,21 +148,6 @@ function isNode(value: unknown): value is ExpressionNode {
     value !== null &&
     typeof (value as ExpressionNode).type === "string"
   )
-}
-
-function outputName(expr: ExpressionNode): string | undefined {
-  switch (expr.type) {
-    case "column_ref":
-      return expr.alias ?? expr.column
-    case "aliased_expr":
-      return expr.alias
-    case "function_call":
-    case "window_function":
-    case "json_access":
-      return expr.alias
-    default:
-      return undefined
-  }
 }
 
 class Analyzer {

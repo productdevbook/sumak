@@ -101,14 +101,14 @@ describe("a refused feature of FEATURES", () => {
       "sqlite",
       "TRUNCATE TABLE",
       "TRUNCATE_TABLE",
-      (db) => compileDDL(db, ddl(db).truncateTable("t").build()),
+      (db) => compileDDL(db, ddl(db).truncate("t").build()),
       "Use `db.deleteFrom(t).allRows()`.",
     ],
     [
       "mariadb",
       "TRUNCATE ... RESTART IDENTITY",
       "TRUNCATE_PG_OPTIONS",
-      (db) => compileDDL(db, ddl(db).truncateTable("t").restartIdentity().build()),
+      (db) => compileDDL(db, ddl(db).truncate("t").restartIdentity().build()),
       "Leave it out: TRUNCATE resets the counter, and ALTER TABLE … AUTO_INCREMENT = n sets another value.",
     ],
     [

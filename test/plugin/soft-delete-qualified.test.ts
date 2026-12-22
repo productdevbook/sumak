@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest"
 
 import { param } from "../../src/ast/expression.ts"
-import { createUpdateNode } from "../../src/ast/nodes.ts"
 import type { TableRefNode } from "../../src/ast/nodes.ts"
 import { pgDialect } from "../../src/dialect/pg.ts"
 import { softDelete } from "../../src/plugin/factories.ts"
 import { integer, serial, text, timestamp } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
+import { createUpdateNode } from "../helpers/nodes.ts"
 
 const db = sumak({
   dialect: pgDialect(),

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest"
 
 import { param } from "../../src/ast/expression.ts"
-import { createDeleteNode } from "../../src/ast/nodes.ts"
 import type { Dialect } from "../../src/dialect/types.ts"
 import { AllRowsError } from "../../src/errors.ts"
 import { multiTenant, optimisticLock, softDelete } from "../../src/plugin/factories.ts"
@@ -10,6 +9,7 @@ import { and, not, or } from "../../src/query/expression.ts"
 import { sql } from "../../src/query/sql.ts"
 import { sumak } from "../../src/sumak.ts"
 import type { SQLDialect } from "../../src/types.ts"
+import { createDeleteNode } from "../helpers/nodes.ts"
 import { dialects, makeDb } from "./write-fixture.ts"
 
 type Name = keyof typeof dialects

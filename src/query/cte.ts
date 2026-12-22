@@ -1,7 +1,8 @@
 import type { CTENode, SelectNode } from "../ast/nodes.ts"
+import { outputName } from "../ast/output-name.ts"
 import { ConflictingClausesError, InvalidArgumentError, InvalidQueryError } from "../errors.ts"
 import { deepFreeze } from "./freeze.ts"
-import { addedColumns, outputName } from "./map-names.ts"
+import { addedColumns } from "./map-names.ts"
 
 type Names<R> = readonly (keyof R & string)[]
 
