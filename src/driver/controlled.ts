@@ -4,6 +4,7 @@ import {
   TransactionRolledBackError,
 } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
+import { quote, echo } from "../utils/quote.ts"
 import { ScopeCallbacks } from "./callbacks.ts"
 import { assertSavepoints } from "./capabilities.ts"
 import { assertOpen } from "./close.ts"
@@ -17,12 +18,12 @@ const SAVEPOINT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 function assertSavepointName(name: string): void {
   if (typeof name !== "string" || !SAVEPOINT_NAME.test(name)) {
     throw new InvalidArgumentError(
-      `a savepoint name must match ${SAVEPOINT_NAME.source}, got ${JSON.stringify(name) ?? String(name)}.`,
+      `a savepoint name must match ${SAVEPOINT_NAME.source}, got ${echo(name)}.`,
     )
   }
   if (/^sumak_sp_/i.test(name)) {
     throw new InvalidArgumentError(
-      `"${name}" is a name db.transaction() gives its own savepoints; use another prefix than sumak_sp_.`,
+      `${quote(name)} is a name db.transaction() gives its own savepoints; use another prefix than sumak_sp_.`,
     )
   }
 }

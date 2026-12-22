@@ -252,6 +252,25 @@ describe("CI", () => {
     expect(node!.with?.["node-version"]).toBe("22.18")
   })
 
+  it("the docs name the package managers the CLI is installed with, and Deno runs npm:sumak", () => {
+    const docs = readFileSync("docs/cli.md", "utf8")
+    const section = docs.split("\n## Installing\n")[1]!.split("\n## ")[0]!
+    const listed = [...section.matchAll(/^\| [^|]+ \| `([^`]+)`/gm)].map((m) => m[1]!)
+    const cellOf: Record<string, string> = {
+      npx: "cli-npm",
+      pnpm: "cli-pnpm",
+      yarn: "cli-yarn",
+      bunx: "cli-bun",
+      deno: "cli-deno",
+    }
+    const run = commands(ci.jobs["cli-installs"]!).at(-1)!
+    const tested = [...run.matchAll(/\bcli-(?!configs)\w+/g)].map((m) => m[0])
+    expect(listed.map((command) => cellOf[command.split(" ")[0]!])).toEqual(tested)
+    expect(readFileSync("scripts/smoke/run.mjs", "utf8")).toContain(
+      'cli("deno", "run", "-A", "--node-modules-dir=manual", "npm:sumak")',
+    )
+  })
+
   it("covers each supported database version", () => {
     expect(matrix("live-postgres").postgres).toEqual(["15", "16", "17", "18", "19"])
     expect(matrix("live-mariadb").mariadb).toEqual(["10.11", "11.4", "11.8", "12.3"])

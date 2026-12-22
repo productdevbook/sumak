@@ -114,6 +114,14 @@ Notes on the classes:
 - `CrossTenantJoinError` — `multiTenant({ strict: true })` saw a listed and an unlisted table in one SELECT.
 - `ForbiddenByCaslError` — no CASL rule allows the action. See [`caslAuthz`](./casl.md#caslauthz-casl-rules--ast-where-injection).
 
+## What a message holds
+
+A message can go to a log as it is:
+
+- A parameter value is never in it. `DbError.params` and `ValidationError.value` exist only with `errors: { params: true }`, and a `validators()` message is the text your validator returns.
+- Text sumak got at run time, such as an option name, a column name from a request or a flag of the CLI, is quoted, escaped and cut at 80 characters.
+- SQL is cut at 200 characters. `NotFoundError`, `TooManyRowsError`, `DbError` and `MigrationStepError` keep the whole statement in `sql`.
+
 ## Database errors
 
 An error of the database or the connection is a `DbError` on every driver. Switch on `kind`, which is the same for all databases:
@@ -144,8 +152,8 @@ try {
 
 The `errors` option of `sumak()`:
 
-| Key                | Default | What it does                                                             |
-| ------------------ | ------- | ------------------------------------------------------------------------ |
-| `params`           | `false` | `true` adds the bound values as `error.params`                           |
-| `wrapDriverErrors` | `true`  | `false` rejects with the client's error instead of a `DbError`           |
-| `callSite`         | `true`  | Adds the stack of the code that ran the statement; `false` leaves it out |
+| Key                | Default | What it does                                                                                    |
+| ------------------ | ------- | ----------------------------------------------------------------------------------------------- |
+| `params`           | `false` | `true` adds the bound values as `DbError.params` and the refused one as `ValidationError.value` |
+| `wrapDriverErrors` | `true`  | `false` rejects with the client's error instead of a `DbError`                                  |
+| `callSite`         | `true`  | Adds the stack of the code that ran the statement; `false` leaves it out                        |

@@ -31,23 +31,33 @@ export type CompileFn = (node: ASTNode, binding?: Binding, options?: PrintOption
 
 let current: Binding | undefined
 let instanceContext: unknown
+let errorValues = false
 
 /**
  * Run the plugins for a statement; a nested compile inside them starts with its own binding.
- * `context` is what `db.withContext()` gave the instance that compiles.
+ * `context` is what `db.withContext()` gave the instance that compiles, and `values` its
+ * `errors.params`.
  *
  * @internal
  */
-export function withBinding<T>(binding: Binding | undefined, run: () => T, context?: unknown): T {
+export function withBinding<T>(
+  binding: Binding | undefined,
+  run: () => T,
+  context?: unknown,
+  values = false,
+): T {
   const outer = current
   const outerContext = instanceContext
+  const outerValues = errorValues
   current = binding
   instanceContext = context
+  errorValues = values
   try {
     return run()
   } finally {
     current = outer
     instanceContext = outerContext
+    errorValues = outerValues
   }
 }
 
@@ -68,6 +78,11 @@ export function currentBinding(): Binding | undefined {
  */
 export function currentContext(): unknown {
   return instanceContext
+}
+
+/** Whether an error thrown while the plugins run may carry a parameter value. @internal */
+export function errorsCarryValues(): boolean {
+  return errorValues
 }
 
 let lateDefaults = false

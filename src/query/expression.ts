@@ -19,6 +19,7 @@ import type { PlaceholderMarker } from "../builder/compiled.ts"
 import { InvalidExpressionError, InvalidArgumentError } from "../errors.ts"
 import { checkFrame } from "../utils/integer.ts"
 import { assertLikeEscape, escapeLike } from "../utils/like.ts"
+import { quote } from "../utils/quote.ts"
 
 /** Anything that carries an AST node and a phantom value type: this class, and the branded `Expression<T>` of ast/typed-expression. */
 export interface ExpressionLike<T> {
@@ -574,9 +575,9 @@ export function assertOrderColumn(column: string): void {
   if (!/\s/.test(column)) return
   const words = column.split(/\s+/)
   throw new InvalidArgumentError(
-    `orderBy(${JSON.stringify(column)}) — column names may not contain spaces. ` +
+    `orderBy(${quote(column)}) — column names may not contain spaces. ` +
       "Pass the direction as the second argument: " +
-      `orderBy(${JSON.stringify(words[0])}, "${words[words.length - 1]?.toUpperCase() || "ASC"}")`,
+      `orderBy(${quote(words[0]!)}, ${quote(words[words.length - 1]?.toUpperCase() || "ASC")})`,
   )
 }
 

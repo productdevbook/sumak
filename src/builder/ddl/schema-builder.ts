@@ -156,7 +156,7 @@ export class SchemaBuilder {
   }
 
   /**
-   * `DROP SEQUENCE [IF EXISTS] <name> [CASCADE]`. PG and MSSQL only;
+   * `DROP SEQUENCE [IF EXISTS] <name> [CASCADE]`. PG, MSSQL and MariaDB;
    * MySQL/SQLite refuse via the `SEQUENCES` feature gate. `CASCADE` is
    * PG-only (MSSQL sequences aren't auto-dropped with dependents).
    */
@@ -166,7 +166,7 @@ export class SchemaBuilder {
 
   /**
    * `ALTER SEQUENCE [IF EXISTS] <name> [AS …] [INCREMENT …] [RESTART …] …`.
-   * PG and MSSQL only — the same dialect support and feature gate as
+   * PG, MSSQL and MariaDB — the same dialect support and feature gate as
    * `CREATE SEQUENCE`.
    *
    * Most common workflows:

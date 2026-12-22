@@ -15,6 +15,7 @@ import {
 } from "../ast/expression.ts"
 import type { ExpressionNode } from "../ast/nodes.ts"
 import { SumakError } from "../errors.ts"
+import { quote } from "../utils/quote.ts"
 
 /**
  * Thrown when a CASL rule uses a ucast operator that the v1 converter
@@ -48,7 +49,7 @@ export class UnsupportedCaslOperatorError extends SumakError {
   constructor(operator: string, context?: string) {
     const where = context ? ` (at ${context})` : ""
     super(
-      `CASL → Sumak AST: operator "${operator}" is not supported in v1${where}. ` +
+      `CASL → Sumak AST: operator ${quote(operator)} is not supported in v1${where}. ` +
         `v1 supports: eq, ne, in, nin, gt, gte, lt, lte, and, or, not. ` +
         `See UnsupportedCaslOperatorError docs for the rationale.`,
     )
@@ -271,7 +272,7 @@ function expectArray(value: unknown, context: string, op: string): readonly unkn
   if (!Array.isArray(value)) {
     throw new UnsupportedCaslOperatorError(
       op,
-      `${context}: "${op}" expects an array value, got ${typeof value}`,
+      `${context}: ${quote(op)} expects an array value, got ${typeof value}`,
     )
   }
   return value

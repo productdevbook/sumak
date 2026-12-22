@@ -3,6 +3,7 @@ import { assertFeature } from "../dialect/features.ts"
 import { InvalidDdlError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
+import { quote } from "../utils/quote.ts"
 
 const PRIVILEGES: ReadonlySet<string> = new Set([
   "SELECT",
@@ -44,7 +45,7 @@ function privilegeList(privileges: readonly string[]): string {
   if (privileges.length === 0) throw new InvalidDdlError("GRANT / REVOKE: no privilege named")
   for (const p of privileges) {
     if (!PRIVILEGES.has(p)) {
-      throw new InvalidDdlError(`GRANT / REVOKE: "${p}" is not a table privilege`)
+      throw new InvalidDdlError(`GRANT / REVOKE: ${quote(p)} is not a table privilege`)
     }
   }
   return privileges.join(", ")

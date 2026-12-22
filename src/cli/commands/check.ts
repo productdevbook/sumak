@@ -3,6 +3,7 @@ import { fileMigrator } from "../../migrate/migrator.ts"
 import { planMigration } from "../../migrate/runner.ts"
 import type { SnapshotFile } from "../../migrate/snapshot-file.ts"
 import { schemaOfSnapshot } from "../../migrate/snapshot.ts"
+import { echo } from "../../utils/quote.ts"
 import type { Flags } from "../args.ts"
 import type { Context } from "../context.ts"
 import { CliError } from "../errors.ts"
@@ -24,7 +25,7 @@ export async function check(ctx: Context, flags: Flags): Promise<number> {
   const { desired, dialect, out } = ctx
   const { against } = flags
   if (against !== undefined && against !== "live") {
-    throw new CliError("SUMAK_CLI_USAGE", `--against takes live, not ${String(against)}`)
+    throw new CliError("SUMAK_CLI_USAGE", `--against takes live, not ${echo(against)}`)
   }
   const dir = migrationsDir(ctx)
   const files = await checkedFiles(await readMigrationFiles(dir), dialect)

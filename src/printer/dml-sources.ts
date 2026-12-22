@@ -10,7 +10,8 @@ import type {
   UpdateNode,
 } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
-import { InvalidNodeError, InvalidQueryError, UnsupportedDialectFeatureError } from "../errors.ts"
+import { unsupportedForm } from "../dialect/features.ts"
+import { InvalidNodeError, InvalidQueryError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
 
 /** The name of the CTE that holds the rows a limited UPDATE or DELETE changes. @internal */
@@ -91,9 +92,10 @@ export function movedJoins(
   let on: ExpressionNode | undefined
   for (const join of node.joins) {
     if (join.lateral || (join.joinType !== "INNER" && join.joinType !== "CROSS")) {
-      throw new UnsupportedDialectFeatureError(
+      throw unsupportedForm(
         dialect,
         `${join.joinType} JOIN in DELETE (only an inner join can move into the predicate; use where() with notExists())`,
+        ["mysql", "mariadb", "mssql"],
       )
     }
     sources.push(join.table)
@@ -131,9 +133,10 @@ export function assertReturnsTarget(
   names.delete(nameOf(target))
   const refs = new Refs((ref) => {
     if (ref.table !== undefined && names.has(ref.table)) {
-      throw new UnsupportedDialectFeatureError(
+      throw unsupportedForm(
         "sqlite",
         `RETURNING a column of "${ref.table}" (SQLite returns columns of the changed table only)`,
+        ["pg"],
       )
     }
     return ref
@@ -155,13 +158,14 @@ export function isLimited(
   if (!node.limit && !ordered) return false
   const verb = node.type.toUpperCase()
   if (!node.limit) {
-    throw new UnsupportedDialectFeatureError(
+    throw unsupportedForm(
       dialect,
       `${verb} with ORDER BY and no LIMIT (the order has no effect without a limit; add .limit(n))`,
+      ["mysql", "mariadb"],
     )
   }
   if (source !== undefined || node.joins.length > 0) {
-    throw new UnsupportedDialectFeatureError(
+    throw unsupportedForm(
       dialect,
       `${verb} with ORDER BY / LIMIT and other tables (move the other tables into a subquery in where())`,
     )
@@ -183,9 +187,10 @@ export function limitedKey(node: Limited, dialect: SQLDialect): readonly string[
     )
   }
   if (node.primaryKey.length === 0) {
-    throw new UnsupportedDialectFeatureError(
+    throw unsupportedForm(
       dialect,
       `${verb} with ORDER BY / LIMIT on a table without a primary key (declare it in the schema)`,
+      ["mysql", "mariadb"],
     )
   }
   return node.primaryKey

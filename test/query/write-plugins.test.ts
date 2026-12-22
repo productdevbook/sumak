@@ -502,9 +502,9 @@ describe("write builders through the plugin pipeline", () => {
           'MERGE INTO "users" USING "staging" AS "s" ON (("s"."email" = "users"."email") AND ("users"."tenant_id" = $1)) WHEN MATCHED THEN DELETE',
           [1],
         ],
-        mysql: { throws: "MERGE INTO (use INSERT ... ON DUPLICATE KEY UPDATE on MySQL) is not su" },
+        mysql: { throws: "MERGE is not supported in mysql" },
         sqlite: {
-          throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
+          throws: "MERGE is not supported in sqlite",
         },
         mssql: [
           "MERGE INTO [users] USING [staging] AS [s] ON (([s].[email] = [users].[email]) AND ([users].[tenant_id] = @p0)) WHEN MATCHED THEN DELETE;",
@@ -644,9 +644,9 @@ describe("write builders through the plugin pipeline", () => {
           'MERGE INTO "users" USING "staging" AS "s" ON ("s"."email" = "users"."email") WHEN MATCHED THEN UPDATE SET "name" = $1, "updated_at" = CURRENT_TIMESTAMP WHEN NOT MATCHED THEN INSERT ("name", "age", "tenant_id", "created_at", "updated_at") VALUES ($2, $3, $4, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)',
           ["Bea", "Ann", 30, 1],
         ],
-        mysql: { throws: "MERGE INTO (use INSERT ... ON DUPLICATE KEY UPDATE on MySQL) is not su" },
+        mysql: { throws: "MERGE is not supported in mysql" },
         sqlite: {
-          throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
+          throws: "MERGE is not supported in sqlite",
         },
         mssql: [
           "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN UPDATE SET [name] = @p0, [updated_at] = CURRENT_TIMESTAMP WHEN NOT MATCHED THEN INSERT ([name], [age], [tenant_id], [created_at], [updated_at]) VALUES (@p1, @p2, @p3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);",

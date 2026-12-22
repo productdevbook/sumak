@@ -6,34 +6,37 @@ import type { SQLDialect } from "../../src/types.ts"
 import { recordingDriver, usersDb } from "./recording-driver.ts"
 
 describe("transaction options the dialect cannot honour", () => {
-  const cases: [SQLDialect, TransactionOptions, string][] = [
-    ["sqlite", { isolation: "SERIALIZABLE" }, '"isolation"'],
-    ["sqlite", { readOnly: true }, '"readOnly"'],
-    ["sqlite", { deferrable: true }, '"deferrable"'],
-    ["sqlite", { consistentSnapshot: true }, '"consistentSnapshot"'],
-    ["pg", { isolation: "SNAPSHOT" }, 'isolation: "SNAPSHOT"'],
-    ["pg", { consistentSnapshot: true }, '"consistentSnapshot"'],
-    ["pg", { locking: "IMMEDIATE" }, '"locking"'],
-    ["mysql", { isolation: "SNAPSHOT" }, 'isolation: "SNAPSHOT"'],
-    ["mysql", { deferrable: true }, '"deferrable"'],
-    ["mysql", { locking: "IMMEDIATE" }, '"locking"'],
-    ["mssql", { readOnly: true }, '"readOnly"'],
-    ["mssql", { deferrable: true }, '"deferrable"'],
-    ["mssql", { consistentSnapshot: true }, '"consistentSnapshot"'],
-    ["mssql", { locking: "IMMEDIATE" }, '"locking"'],
+  const cases: [SQLDialect, TransactionOptions, string, string][] = [
+    ["sqlite", { isolation: "SERIALIZABLE" }, '"isolation"', "pg, mysql, mariadb or mssql"],
+    ["sqlite", { readOnly: true }, '"readOnly"', "pg, mysql or mariadb"],
+    ["sqlite", { deferrable: true }, '"deferrable"', "pg"],
+    ["sqlite", { consistentSnapshot: true }, '"consistentSnapshot"', "mysql or mariadb"],
+    ["pg", { isolation: "SNAPSHOT" }, 'isolation: "SNAPSHOT"', "mssql"],
+    ["pg", { consistentSnapshot: true }, '"consistentSnapshot"', "mysql or mariadb"],
+    ["pg", { locking: "IMMEDIATE" }, '"locking"', "sqlite"],
+    ["mysql", { isolation: "SNAPSHOT" }, 'isolation: "SNAPSHOT"', "mssql"],
+    ["mysql", { deferrable: true }, '"deferrable"', "pg"],
+    ["mysql", { locking: "IMMEDIATE" }, '"locking"', "sqlite"],
+    ["mssql", { readOnly: true }, '"readOnly"', "pg, mysql or mariadb"],
+    ["mssql", { deferrable: true }, '"deferrable"', "pg"],
+    ["mssql", { consistentSnapshot: true }, '"consistentSnapshot"', "mysql or mariadb"],
+    ["mssql", { locking: "IMMEDIATE" }, '"locking"', "sqlite"],
   ]
 
-  it.each(cases)("%s refuses %o before sending anything", async (dialect, options, name) => {
-    const driver = recordingDriver("single")
-    const error = await usersDb(dialect, driver)
-      .transaction(async () => 1, options)
-      .catch((e: unknown) => e)
-    expect(error).toBeInstanceOf(UnsupportedDialectFeatureError)
-    expect((error as Error).message).toBe(
-      `transaction option ${name} is not supported in ${dialect}`,
-    )
-    expect(driver.sql).toEqual([])
-  })
+  it.each(cases)(
+    "%s refuses %o before sending anything",
+    async (dialect, options, name, engines) => {
+      const driver = recordingDriver("single")
+      const error = await usersDb(dialect, driver)
+        .transaction(async () => 1, options)
+        .catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(UnsupportedDialectFeatureError)
+      expect((error as Error).message).toBe(
+        `transaction option ${name} is not supported in ${dialect}. Run on ${engines}.`,
+      )
+      expect(driver.sql).toEqual([])
+    },
+  )
 })
 
 describe("transaction options on a single-connection driver", () => {

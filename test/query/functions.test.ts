@@ -1300,9 +1300,9 @@ describe("SQL functions per dialect", () => {
         (q) => q.selectFrom("events").select(({ events: e }) => ({ x: f.array([e.points, 2]) })),
         {
           pg: ['SELECT ARRAY["points", $1] AS "x" FROM "events"', [2]],
-          mysql: { throws: "ARRAY[...] literal (use JSON_ARRAY(...) or raw SQL for MySQL" },
-          sqlite: { throws: "ARRAY[...] literal (SQLite has no array literal — use JSON a" },
-          mssql: { throws: "ARRAY[...] literal (MSSQL has no array literal — use OPENJSO" },
+          mysql: { throws: "ARRAY[...] is not supported in mysql" },
+          sqlite: { throws: "ARRAY[...] is not supported in sqlite" },
+          mssql: { throws: "ARRAY[...] is not supported in mssql" },
         },
       )
     })

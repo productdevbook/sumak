@@ -202,7 +202,7 @@ CREATE INDEX CONCURRENTLY "users_email_idx" ON "users" ("email")
 
 - The step runs outside a transaction, so the steps before it stay applied when it fails.
 - The index of a table the plan creates, of a partitioned table and of any other database is built plainly.
-- A build that fails leaves an INVALID index behind. A plan from [`readLiveSchema()`](./cli.md#reading-the-live-schema-from-code) drops it and builds it again.
+- A build that fails leaves an INVALID index behind, and its name is taken. The `MigrationStepError` names that index in `invalidIndexes` and in its message, with the statement to run: `DROP INDEX CONCURRENTLY "users_email_idx" before running again, the index is INVALID`. `sumak migrate up` then continues with the statement that failed. A plan from [`readLiveSchema()`](./cli.md#reading-the-live-schema-from-code) drops it and builds it again.
 
 ## Comparing with a stored schema
 

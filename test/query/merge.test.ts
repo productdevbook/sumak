@@ -18,9 +18,9 @@ describe("MERGE SQL on every dialect", () => {
           'MERGE INTO "users" USING "staging" AS "s" ON ("s"."email" = "users"."email") WHEN MATCHED THEN UPDATE SET "name" = "s"."name" WHEN NOT MATCHED THEN INSERT ("name", "email", "age", "tenant_id") VALUES ("s"."name", "s"."email", "s"."age", $1)',
           [1],
         ],
-        mysql: { throws: "MERGE INTO (use INSERT ... ON DUPLICATE KEY UPDATE on MySQL) is not su" },
+        mysql: { throws: "MERGE is not supported in mysql" },
         sqlite: {
-          throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
+          throws: "MERGE is not supported in sqlite",
         },
         mssql: [
           "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN UPDATE SET [name] = [s].[name] WHEN NOT MATCHED THEN INSERT ([name], [email], [age], [tenant_id]) VALUES ([s].[name], [s].[email], [s].[age], @p0);",
@@ -42,9 +42,9 @@ describe("MERGE SQL on every dialect", () => {
         pg: [
           'MERGE INTO "users" USING "staging" AS "staging" ON ("staging"."email" = "users"."email") WHEN MATCHED THEN DELETE',
         ],
-        mysql: { throws: "MERGE INTO (use INSERT ... ON DUPLICATE KEY UPDATE on MySQL) is not su" },
+        mysql: { throws: "MERGE is not supported in mysql" },
         sqlite: {
-          throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
+          throws: "MERGE is not supported in sqlite",
         },
         mssql: [
           "MERGE INTO [users] USING [staging] AS [staging] ON ([staging].[email] = [users].[email]) WHEN MATCHED THEN DELETE;",
@@ -65,9 +65,9 @@ describe("MERGE SQL on every dialect", () => {
         pg: [
           'MERGE INTO "users" USING "staging" AS "s" ON ("s"."email" = "users"."email") WHEN MATCHED THEN DELETE',
         ],
-        mysql: { throws: "MERGE INTO (use INSERT ... ON DUPLICATE KEY UPDATE on MySQL) is not su" },
+        mysql: { throws: "MERGE is not supported in mysql" },
         sqlite: {
-          throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
+          throws: "MERGE is not supported in sqlite",
         },
         mssql: [
           "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE;",
@@ -88,9 +88,9 @@ describe("MERGE SQL on every dialect", () => {
         pg: [
           'MERGE INTO "users" USING "staging" AS "s" ON ("s"."email" = "users"."email") WHEN MATCHED AND ("s"."age" > "users"."age") THEN UPDATE SET "age" = "s"."age"',
         ],
-        mysql: { throws: "MERGE INTO (use INSERT ... ON DUPLICATE KEY UPDATE on MySQL) is not su" },
+        mysql: { throws: "MERGE is not supported in mysql" },
         sqlite: {
-          throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
+          throws: "MERGE is not supported in sqlite",
         },
         mssql: [
           "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED AND ([s].[age] > [users].[age]) THEN UPDATE SET [age] = [s].[age];",
@@ -112,9 +112,9 @@ describe("MERGE SQL on every dialect", () => {
           'MERGE INTO "users" USING "staging" AS "s" ON ("s"."email" = "users"."email") WHEN MATCHED THEN UPDATE SET "active" = $1',
           [false],
         ],
-        mysql: { throws: "MERGE INTO (use INSERT ... ON DUPLICATE KEY UPDATE on MySQL) is not su" },
+        mysql: { throws: "MERGE is not supported in mysql" },
         sqlite: {
-          throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
+          throws: "MERGE is not supported in sqlite",
         },
         mssql: [
           "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN UPDATE SET [active] = @p0;",
@@ -137,9 +137,9 @@ describe("MERGE SQL on every dialect", () => {
           'MERGE INTO "users" USING "staging" AS "s" ON ("s"."email" = "users"."email") WHEN NOT MATCHED AND ("s"."age" >= $1) THEN INSERT ("name", "age", "tenant_id") VALUES ("s"."name", "s"."age", $2)',
           [18, 1],
         ],
-        mysql: { throws: "MERGE INTO (use INSERT ... ON DUPLICATE KEY UPDATE on MySQL) is not su" },
+        mysql: { throws: "MERGE is not supported in mysql" },
         sqlite: {
-          throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
+          throws: "MERGE is not supported in sqlite",
         },
         mssql: [
           "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN NOT MATCHED AND ([s].[age] >= @p0) THEN INSERT ([name], [age], [tenant_id]) VALUES ([s].[name], [s].[age], @p1);",
@@ -162,9 +162,9 @@ describe("MERGE SQL on every dialect", () => {
           'MERGE INTO "users" USING "staging" AS "s" ON ("s"."email" = "users"."email") WHEN NOT MATCHED THEN INSERT ("name", "age", "tenant_id") VALUES ($1, $2, $3)',
           ["new", 1, 1],
         ],
-        mysql: { throws: "MERGE INTO (use INSERT ... ON DUPLICATE KEY UPDATE on MySQL) is not su" },
+        mysql: { throws: "MERGE is not supported in mysql" },
         sqlite: {
-          throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
+          throws: "MERGE is not supported in sqlite",
         },
         mssql: [
           "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN NOT MATCHED THEN INSERT ([name], [age], [tenant_id]) VALUES (@p0, @p1, @p2);",
@@ -186,9 +186,9 @@ describe("MERGE SQL on every dialect", () => {
         pg: [
           'MERGE INTO "users" USING "staging" AS "s" ON ("s"."email" = "users"."email") WHEN NOT MATCHED BY SOURCE THEN DELETE',
         ],
-        mysql: { throws: "MERGE INTO (use INSERT ... ON DUPLICATE KEY UPDATE on MySQL) is not su" },
+        mysql: { throws: "MERGE is not supported in mysql" },
         sqlite: {
-          throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
+          throws: "MERGE is not supported in sqlite",
         },
         mssql: [
           "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN NOT MATCHED BY SOURCE THEN DELETE;",
@@ -210,9 +210,9 @@ describe("MERGE SQL on every dialect", () => {
           'MERGE INTO "users" USING "staging" AS "s" ON ("s"."email" = "users"."email") WHEN NOT MATCHED BY SOURCE AND ("users"."active" = $1) THEN UPDATE SET "age" = ("users"."age" - $2)',
           [true, 1],
         ],
-        mysql: { throws: "MERGE INTO (use INSERT ... ON DUPLICATE KEY UPDATE on MySQL) is not su" },
+        mysql: { throws: "MERGE is not supported in mysql" },
         sqlite: {
-          throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
+          throws: "MERGE is not supported in sqlite",
         },
         mssql: [
           "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN NOT MATCHED BY SOURCE AND ([users].[active] = @p0) THEN UPDATE SET [age] = ([users].[age] - @p1);",
@@ -242,9 +242,9 @@ describe("MERGE SQL on every dialect", () => {
           'MERGE INTO "users" USING (SELECT "email", "name" FROM "staging" WHERE ("age" > $1)) AS "s" ON ("s"."email" = "users"."email") WHEN MATCHED THEN UPDATE SET "name" = "s"."name"',
           [18],
         ],
-        mysql: { throws: "MERGE INTO (use INSERT ... ON DUPLICATE KEY UPDATE on MySQL) is not su" },
+        mysql: { throws: "MERGE is not supported in mysql" },
         sqlite: {
-          throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
+          throws: "MERGE is not supported in sqlite",
         },
         mssql: [
           "MERGE INTO [users] USING (SELECT [email], [name] FROM [staging] WHERE ([age] > @p0)) AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN UPDATE SET [name] = [s].[name];",
@@ -267,9 +267,9 @@ describe("MERGE SQL on every dialect", () => {
         pg: [
           'MERGE INTO "users" USING "staging" AS "s" ON ("s"."email" = "users"."email") WHEN MATCHED THEN DELETE RETURNING "id"',
         ],
-        mysql: { throws: "MERGE INTO (use INSERT ... ON DUPLICATE KEY UPDATE on MySQL) is not su" },
+        mysql: { throws: "MERGE is not supported in mysql" },
         sqlite: {
-          throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
+          throws: "MERGE is not supported in sqlite",
         },
         mssql: [
           "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE OUTPUT INSERTED.[id];",
@@ -291,9 +291,9 @@ describe("MERGE SQL on every dialect", () => {
         pg: [
           'MERGE INTO "users" USING "staging" AS "s" ON ("s"."email" = "users"."email") WHEN MATCHED THEN DELETE RETURNING "users".*',
         ],
-        mysql: { throws: "MERGE INTO (use INSERT ... ON DUPLICATE KEY UPDATE on MySQL) is not su" },
+        mysql: { throws: "MERGE is not supported in mysql" },
         sqlite: {
-          throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
+          throws: "MERGE is not supported in sqlite",
         },
         mssql: [
           "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE OUTPUT INSERTED.*;",
@@ -338,9 +338,9 @@ describe("MERGE SQL on every dialect", () => {
         pg: [
           'WITH "c" AS (SELECT "email" FROM "staging") MERGE INTO "users" USING "staging" AS "s" ON ("s"."email" = "users"."email") WHEN MATCHED THEN DELETE',
         ],
-        mysql: { throws: "MERGE INTO (use INSERT ... ON DUPLICATE KEY UPDATE on MySQL) is not su" },
+        mysql: { throws: "MERGE is not supported in mysql" },
         sqlite: {
-          throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
+          throws: "MERGE is not supported in sqlite",
         },
         mssql: [
           "WITH [c] AS (SELECT [email] FROM [staging]) MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE;",

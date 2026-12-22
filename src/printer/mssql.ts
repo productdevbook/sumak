@@ -35,14 +35,19 @@ import type {
   UpdateNode,
   WindowFunctionNode,
 } from "../ast/nodes.ts"
-import { assertFeature, supportsFeature } from "../dialect/features.ts"
+import {
+  assertFeature,
+  supportsFeature,
+  unsupportedForm,
+  unsupportedFeature,
+} from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
+import type { Engine } from "../dialect/version.ts"
 import {
   InvalidArgumentError,
   InvalidExpressionError,
   InvalidNodeError,
   InvalidQueryError,
-  UnsupportedDialectFeatureError,
 } from "../errors.ts"
 import { outputName } from "../query/map-names.ts"
 import type { CompiledQuery } from "../types.ts"
@@ -182,8 +187,8 @@ function mergeKeys(
       "An upsert on SQL Server needs the table's unique keys in `onConflict.keys`.",
     )
   }
-  const refuse = (feature: string): never => {
-    throw new UnsupportedDialectFeatureError("mssql", feature)
+  const refuse = (feature: string, runsOn: readonly Engine[] = ["pg", "sqlite"]): never => {
+    throw unsupportedForm("mssql", feature, runsOn)
   }
   const nameList = (columns: readonly string[]): string => columns.join(", ")
   if (conflict.columns.length > 0) {
@@ -194,10 +199,12 @@ function mergeKeys(
     const key = same.find((k) => k.problem === undefined)
     const target = `onConflict([${nameList(conflict.columns)}])`
     if (key === undefined) {
+      const nullable = same.some((k) => k.problem === "nullable")
       return refuse(
-        same.some((k) => k.problem === "nullable")
+        nullable
           ? `${target} on a nullable key (SQL Server treats two NULLs as a conflict; make the columns NOT NULL)`
           : `${target} on columns that are not a primary key, a unique constraint or an unfiltered unique index of the schema`,
+        nullable ? undefined : [],
       )
     }
     const missing = key.columns.filter((c) => !inserted.includes(c))
@@ -416,15 +423,13 @@ export class MssqlPrinter extends BasePrinter {
 
   protected override printSetOperand(query: SelectNode): string {
     if (query.lock) {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
-        `FOR ${query.lock.mode} with a set operation`,
-      )
+      throw unsupportedForm(this.info, `FOR ${query.lock.mode} with a set operation`)
     }
     if (query.orderBy.length > 0 && !query.limit && !query.offset) {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
+      throw unsupportedForm(
+        this.info,
         "ORDER BY in a set-operation operand (SQL Server accepts it only with TOP or OFFSET/FETCH; add .limit() to the operand or order the combined result)",
+        ["pg", "mysql", "mariadb"],
       )
     }
     return super.printSetOperand(query)
@@ -437,15 +442,17 @@ export class MssqlPrinter extends BasePrinter {
 
     assertTies(node)
     if (node.withTies && (node.offset || node.setOp)) {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
+      throw unsupportedForm(
+        this.info,
         `WITH TIES with ${node.offset ? "an OFFSET" : "a set operation"} (SQL Server has it only in SELECT TOP (n))`,
+        node.setOp ? ["pg"] : ["pg", "mariadb"],
       )
     }
     if ((node.distinct || node.setOp) && node.orderBy.some(needsNullKey)) {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
+      throw unsupportedForm(
+        this.info,
         `NULLS FIRST/LAST in a ${node.distinct ? "SELECT DISTINCT" : "set operation"} (SQL Server sorts it by its output columns only; order an outer query instead)`,
+        ["pg", "sqlite"],
       )
     }
 
@@ -464,9 +471,10 @@ export class MssqlPrinter extends BasePrinter {
     // both halves of the feature with a single error pointing at the
     // workaround (repeat the spec inline on each OVER).
     if (node.windows && node.windows.length > 0) {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
+      throw unsupportedForm(
+        this.info,
         "named WINDOW clause (SQL Server has no `WINDOW name AS (...)` — repeat the spec inline on each OVER(...))",
+        ["pg", "mysql", "mariadb", "sqlite"],
       )
     }
 
@@ -535,9 +543,10 @@ export class MssqlPrinter extends BasePrinter {
     const needsOffsetFetch = node.setOp ? node.limit || node.offset : node.offset && !noRows
     if (needsOffsetFetch) {
       if (node.orderBy.length === 0) {
-        throw new UnsupportedDialectFeatureError(
-          "mssql",
+        throw unsupportedForm(
+          this.info,
           "OFFSET/FETCH requires ORDER BY on SQL Server — add .orderBy(...) before .offset()/.limit()",
+          ["pg", "mysql", "mariadb", "sqlite"],
         )
       }
       if (noRows) {
@@ -574,9 +583,10 @@ export class MssqlPrinter extends BasePrinter {
 
   protected override printTableSample(sample: TableSample): string {
     if (sample.method === "bernoulli") {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
+      throw unsupportedForm(
+        this.info,
         'TABLESAMPLE BERNOULLI (SQL Server samples pages; use method: "system")',
+        ["pg"],
       )
     }
     if (sample.seed !== undefined && sample.seed < 1) {
@@ -662,9 +672,10 @@ export class MssqlPrinter extends BasePrinter {
    * so there's no clean translation — refuse with a pointer.
    */
   protected override printExplain(_node: import("../ast/nodes.ts").ExplainNode): string {
-    throw new UnsupportedDialectFeatureError(
-      "mssql",
+    throw unsupportedForm(
+      this.info,
       "EXPLAIN (SQL Server uses session-scoped SET SHOWPLAN_ALL ON or SET STATISTICS PROFILE ON — emit those separately)",
+      ["pg", "mysql", "mariadb", "sqlite"],
     )
   }
 
@@ -677,9 +688,10 @@ export class MssqlPrinter extends BasePrinter {
     assertFeature(this.info, "JSON_ARROW")
     const place = this.#output ? "OUTPUT" : this.#noSubquery
     if (place !== undefined) {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
+      throw unsupportedForm(
+        this.info,
         `JSON access in ${place} (it is printed as a subquery, which SQL Server does not allow there; read the value in a derived table first)`,
+        ["pg", "mysql", "sqlite"],
       )
     }
     return this.withAlias(
@@ -723,9 +735,10 @@ export class MssqlPrinter extends BasePrinter {
   protected override printGraphTable(
     _node: import("../ast/graph-nodes.ts").GraphTableNode,
   ): string {
-    throw new UnsupportedDialectFeatureError(
-      "mssql",
+    throw unsupportedForm(
+      this.info,
       "SQL:2023 GRAPH_TABLE (MSSQL has its own node/edge MATCH() graph syntax — not the SQL/PGQ standard)",
+      ["pg"],
     )
   }
 
@@ -736,7 +749,7 @@ export class MssqlPrinter extends BasePrinter {
   protected override printJoin(node: JoinNode): string {
     if (!node.lateral) return super.printJoin(node)
     if (node.joinType === "RIGHT" || node.joinType === "FULL") {
-      throw new UnsupportedDialectFeatureError("mssql", `${node.joinType} JOIN LATERAL`)
+      throw unsupportedForm(this.info, `${node.joinType} JOIN LATERAL`)
     }
     const apply = node.joinType === "LEFT" ? "OUTER APPLY" : "CROSS APPLY"
     const { table } = node
@@ -745,18 +758,20 @@ export class MssqlPrinter extends BasePrinter {
         const source = this.printSource(table)
         return `${apply} (SELECT * FROM ${source} WHERE ${this.printPredicate(node.on)}) ${this.sourceAlias(table)}`
       }
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
+      throw unsupportedForm(
+        this.info,
         "a condition on a lateral join (move the join condition into the lateral subquery's WHERE)",
+        ["pg", "mysql"],
       )
     }
     if (
       table.type === "subquery" &&
       table.query.columns.some((c) => c.type !== "star" && outputName(c) === undefined)
     ) {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
+      throw unsupportedForm(
+        this.info,
         "a lateral subquery with a column that has no name (give it an alias)",
+        ["pg", "mysql"],
       )
     }
     return `${apply} ${this.printSource(table)}`
@@ -771,9 +786,10 @@ export class MssqlPrinter extends BasePrinter {
    */
   protected override printWindowFunction(node: WindowFunctionNode): string {
     if (node.windowName !== undefined) {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
+      throw unsupportedForm(
+        this.info,
         "named WINDOW reference (`OVER <name>` — SQL Server requires the spec inline on each OVER(...))",
+        ["pg", "mysql", "mariadb", "sqlite"],
       )
     }
     assertFrameKeys(node.orderBy, node.frame, "mssql")
@@ -799,10 +815,7 @@ export class MssqlPrinter extends BasePrinter {
       assertFeature(this.info, "ON_DUPLICATE_KEY_UPDATE")
     }
     if (node.insertMode && node.insertMode !== "INSERT") {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
-        `${node.insertMode} (SQLite-only syntax — use MERGE INTO for MSSQL upserts)`,
-      )
+      throw unsupportedFeature(this.info, "INSERT_OR_IGNORE", node.insertMode)
     }
     if (node.overriding) {
       // MSSQL has no inline `OVERRIDING` clause. The closest analogue
@@ -978,12 +991,13 @@ export class MssqlPrinter extends BasePrinter {
   #printUpsert(node: InsertNode, conflict: OnConflictNode): string {
     if (conflict.constraint !== undefined) assertFeature(this.info, "ON_CONFLICT_CONSTRAINT")
     if (conflict.targetWhere !== undefined) {
-      throw new UnsupportedDialectFeatureError("mssql", "onConflict(columns, { where })")
+      throw unsupportedForm(this.info, "onConflict(columns, { where })", ["pg", "sqlite"])
     }
     if (node.defaultValues) {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
+      throw unsupportedForm(
+        this.info,
         "defaultValues() with onConflict() (a MERGE has no row to match; give the values)",
+        ["pg", "sqlite"],
       )
     }
     if (node.columns.length === 0) {
@@ -1061,9 +1075,10 @@ export class MssqlPrinter extends BasePrinter {
     if (node.source) {
       const { orderBy } = node.source
       if (firstOf !== undefined && orderBy.length > 0) {
-        throw new UnsupportedDialectFeatureError(
-          "mssql",
+        throw unsupportedForm(
+          this.info,
           "fromSelect() with ORDER BY and doNothing() (the order of the rows is lost in a MERGE, so the first row of a key is not known; remove orderBy())",
+          ["pg", "sqlite"],
         )
       }
       const select = withoutCtes(node.source)
@@ -1074,9 +1089,10 @@ export class MssqlPrinter extends BasePrinter {
       const cells = node.values.map((row) =>
         row.map((v) => {
           if (v.type === "raw" && v.sql === "DEFAULT") {
-            throw new UnsupportedDialectFeatureError(
-              "mssql",
+            throw unsupportedForm(
+              this.info,
               "a value left to its DEFAULT with onConflict() (a MERGE source has no DEFAULT; give every row the same columns)",
+              ["pg", "mysql", "mariadb"],
             )
           }
           return this.printExpression(v)
@@ -1189,9 +1205,10 @@ export class MssqlPrinter extends BasePrinter {
     if (!needsNullKey(node)) return super.printOrderBy({ ...node, nulls: undefined })
     if (node.expr.type === "literal") throw ordinalNullKey("mssql")
     if (isCondition(node.expr)) {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
+      throw unsupportedForm(
+        this.info,
         "NULLS FIRST/LAST on a condition (SQL Server has no boolean value, so an unknown one sorts as false)",
+        ["pg", "mysql", "mariadb", "sqlite"],
       )
     }
     assertRepeatable(node.expr, "A sort key with NULLS FIRST/LAST")
@@ -1206,10 +1223,7 @@ export class MssqlPrinter extends BasePrinter {
    */
   protected override printBinaryOp(node: BinaryOpNode): string {
     if (node.op === "IS DISTINCT FROM" || node.op === "IS NOT DISTINCT FROM") {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
-        `${node.op} (MSSQL pre-2022 has no equivalent — use CASE WHEN with IS NULL guards)`,
-      )
+      throw unsupportedFeature(this.info, "IS_DISTINCT_FROM", node.op)
     }
     if (node.op === "ILIKE" || node.op === "NOT ILIKE") {
       return super.printBinaryOp(lowerBothSides(node, "mssql"))
@@ -1223,18 +1237,20 @@ export class MssqlPrinter extends BasePrinter {
   /** SQL Server has no row values: a tuple stands only in a comparison, which is written out. */
   protected override printTuple(node: TupleNode): string {
     if (this.#groupingItem) return super.printTuple(node)
-    throw new UnsupportedDialectFeatureError(
-      "mssql",
+    throw unsupportedForm(
+      this.info,
       "a tuple outside a comparison (=, <>, <, <=, >, >=, IN) with another tuple",
+      ["pg"],
     )
   }
 
   protected override printIn(node: InNode): string {
     if (node.expr.type !== "tuple") return super.printIn(node)
     if (!Array.isArray(node.values)) {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
+      throw unsupportedForm(
+        this.info,
         "a tuple IN a subquery (use EXISTS with a correlated condition)",
+        ["pg", "mysql", "mariadb", "sqlite"],
       )
     }
     const { expr, values } = node
@@ -1250,9 +1266,10 @@ export class MssqlPrinter extends BasePrinter {
   #printRowComparison(op: string, pairs: readonly RowPair[]): string {
     for (const element of pairs.flat()) {
       if (isCondition(element)) {
-        throw new UnsupportedDialectFeatureError(
-          "mssql",
+        throw unsupportedForm(
+          this.info,
           "a condition as a tuple element (SQL Server has no boolean value)",
+          ["pg", "mysql", "mariadb", "sqlite"],
         )
       }
     }
@@ -1261,7 +1278,7 @@ export class MssqlPrinter extends BasePrinter {
     if (op === "=") return `(${pairs.map((p) => compare(p, "=")).join(" AND ")})`
     if (op === "<>" || op === "!=") return `(${pairs.map((p) => compare(p, "<>")).join(" OR ")})`
     if (!ORDER_OPS.has(op)) {
-      throw new UnsupportedDialectFeatureError("mssql", `${op} on tuples`)
+      throw unsupportedForm(this.info, `${op} on tuples`, ["pg"])
     }
     const strict = op.charAt(0)
     const from = (i: number): string => {
@@ -1299,10 +1316,7 @@ export class MssqlPrinter extends BasePrinter {
     // SQL Server's `JSON_VALUE` always returns nvarchar(4000); it has
     // no `RETURNING <type>` clause and the parser rejects it.
     if (node.returningType !== undefined) {
-      throw new UnsupportedDialectFeatureError(
-        "mssql",
-        "JSON_VALUE ... RETURNING type (SQL Server's JSON_VALUE always returns nvarchar — wrap with CAST(JSON_VALUE(...) AS type))",
-      )
+      throw unsupportedFeature(this.info, "JSON_RETURNING_CLAUSE")
     }
     if (node.extractField !== undefined) return this.printMssqlExtract(node)
     switch (upper) {
@@ -1312,9 +1326,10 @@ export class MssqlPrinter extends BasePrinter {
       case "CEIL":
         return this.printCallBody({ ...node, name: "CEILING" })
       case "GENERATE_SERIES":
-        throw new UnsupportedDialectFeatureError(
-          "mssql",
+        throw unsupportedForm(
+          this.info,
           "generateSeries() as a value (name its column with .as(alias, [column]) and select from it)",
+          ["pg"],
         )
       case "NOW":
         return this.withAlias(node, "CURRENT_TIMESTAMP")
@@ -1368,9 +1383,10 @@ export class MssqlPrinter extends BasePrinter {
             value.type === "json_access" &&
             (value.operator === "->" || value.operator === "#>")
           ) {
-            throw new UnsupportedDialectFeatureError(
-              "mssql",
+            throw unsupportedForm(
+              this.info,
               "JSON from .at() or .atPath() in JSON_BUILD_OBJECT (JSON_OBJECT would write it as a string; use .text() for a scalar, or select the value on its own)",
+              ["pg", "mysql", "sqlite"],
             )
           }
           pairs.push(`${this.printExpression(key)}: ${this.printExpression(value)}`)
@@ -1379,7 +1395,7 @@ export class MssqlPrinter extends BasePrinter {
       }
       case "STRING_AGG": {
         if (node.distinct) {
-          throw new UnsupportedDialectFeatureError("mssql", "STRING_AGG(DISTINCT …)")
+          throw unsupportedForm(this.info, "STRING_AGG(DISTINCT …)", ["pg", "mysql", "mariadb"])
         }
         const args = node.args.map((a, i) =>
           i === 1 ? this.#printSeparator(a) : this.printExpression(a),
@@ -1443,7 +1459,7 @@ export class MssqlPrinter extends BasePrinter {
       case "ISODOW":
         return this.withAlias(node, `(((DATEPART(weekday, ${x()}) + @@DATEFIRST - 2) % 7) + 1)`)
     }
-    throw new UnsupportedDialectFeatureError("mssql", `EXTRACT(${field} FROM …)`)
+    throw this.unsupportedExtract(field)
   }
 
   /**
@@ -1458,7 +1474,7 @@ export class MssqlPrinter extends BasePrinter {
     }
     const unit = DATETRUNC_UNITS[unitArg.value.toLowerCase()]
     if (unit === undefined) {
-      throw new UnsupportedDialectFeatureError("mssql", `DATE_TRUNC('${unitArg.value}', …)`)
+      throw unsupportedForm(this.info, `DATE_TRUNC('${unitArg.value}', …)`, ["pg"])
     }
     return this.withAlias(node, `DATETRUNC(${unit}, ${this.printExpression(ts)})`)
   }
@@ -1479,10 +1495,7 @@ export class MssqlPrinter extends BasePrinter {
 
   /** MSSQL has no `ARRAY[...]` literal syntax. */
   protected override printArrayExpr(_node: ArrayExprNode): string {
-    throw new UnsupportedDialectFeatureError(
-      "mssql",
-      "ARRAY[...] literal (MSSQL has no array literal — use OPENJSON / table values)",
-    )
+    throw unsupportedFeature(this.info, "ARRAY_LITERALS")
   }
 
   /** SQL Server takes `ANY` / `ALL` over a subquery only, not over an array or a bound parameter. */

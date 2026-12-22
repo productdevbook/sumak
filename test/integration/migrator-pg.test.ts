@@ -262,6 +262,82 @@ describe("a file without a transaction", () => {
     expect(await migrator([fixed]).status()).toEqual([{ id: A, status: "applied" }])
   })
 
+  describe("a concurrent build that failed", () => {
+    const unique = "CREATE UNIQUE INDEX CONCURRENTLY mg_ix ON mg_a (id)"
+    const file = none(create, "INSERT INTO mg_a VALUES (1), (1)", unique)
+    const drop = 'DROP INDEX CONCURRENTLY "mg_ix"'
+
+    it("names the invalid index and the DROP to run, on the first run and the next", async () => {
+      const failure = async (): Promise<MigrationStepError> => {
+        const error = await migrator([file])
+          .up()
+          .catch((e: unknown) => e)
+        expect(error).toBeInstanceOf(MigrationStepError)
+        return error as MigrationStepError
+      }
+      const first = await failure()
+      expect(first.invalidIndexes).toEqual(['"mg_ix"'])
+      expect(first.message).toContain(`${drop} before running again, the index is INVALID`)
+
+      await pg.query("DELETE FROM mg_a")
+      const again = await failure()
+      expect(String((again.cause as Error).message)).toContain("already exists")
+      expect(again.message).toContain(`${drop} before running again`)
+
+      await pg.query(drop)
+      expect(await migrator([file]).up()).toEqual([{ id: A, status: "applied" }])
+      const valid = await pg.query<{ v: boolean }>(
+        "SELECT indisvalid AS v FROM pg_index WHERE indexrelid = 'mg_ix'::regclass",
+      )
+      expect(valid.rows).toEqual([{ v: true }])
+    })
+
+    it("adds the namespace of an index outside the search_path", async () => {
+      const other = none(
+        "CREATE SCHEMA mg_other",
+        "CREATE TABLE mg_other.t (id int)",
+        "INSERT INTO mg_other.t VALUES (1), (1)",
+        "CREATE UNIQUE INDEX CONCURRENTLY mg_ix ON mg_other.t (id)",
+      )
+      await expect(migrator([other]).up()).rejects.toMatchObject({
+        invalidIndexes: ['"mg_other"."mg_ix"'],
+      })
+    })
+
+    it("leaves out an index that an earlier build left invalid", async () => {
+      await pg.query("CREATE TABLE mg_b (id int)")
+      await pg.query("INSERT INTO mg_b VALUES (1), (1)")
+      await expect(
+        pg.query("CREATE UNIQUE INDEX CONCURRENTLY mg_old ON mg_b (id)"),
+      ).rejects.toThrow()
+      const build = none('CREATE UNIQUE INDEX CONCURRENTLY "Mg Ix" ON public . mg_b (id)')
+      await expect(migrator([build]).up()).rejects.toMatchObject({
+        invalidIndexes: ['"Mg Ix"'],
+      })
+      const invalid = await pg.query(
+        "SELECT 1 FROM pg_index WHERE NOT indisvalid AND indrelid = 'mg_b'::regclass",
+      )
+      expect(invalid.rows).toHaveLength(2)
+    })
+
+    it("a build that fails before it creates the index names none", async () => {
+      const build = none(create, "CREATE INDEX CONCURRENTLY mg_ix ON mg_a (missing)")
+      const error = await migrator([build])
+        .up()
+        .catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(MigrationStepError)
+      expect(error).not.toHaveProperty("invalidIndexes")
+    })
+
+    it("a statement of another kind that fails has no invalidIndexes", async () => {
+      const error = await migrator([none(create, "SELEC 1")])
+        .up()
+        .catch((e: unknown) => e)
+      expect(error).not.toHaveProperty("invalidIndexes")
+      expect(log.some((s) => s.includes("indisvalid"))).toBe(false)
+    })
+  })
+
   it("completes after the failed statement was commented out", async () => {
     await expect(migrator([none(create, "SELEC 1")]).up()).rejects.toThrow()
     const fixed = none(create, "-- SELEC 1")

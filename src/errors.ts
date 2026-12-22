@@ -1,4 +1,5 @@
 import type { SQLDialect } from "./types.ts"
+import { quote } from "./utils/quote.ts"
 import { closest } from "./utils/suggest.ts"
 import { utf8Length } from "./utils/utf8.ts"
 
@@ -390,7 +391,7 @@ export class UnknownColumnError extends SumakError {
     const tables = typeof args.table === "string" ? [args.table] : args.table
     const near = closest(args.column, args.known ?? [])
     super(
-      `"${args.column}" is not a column of ${tables.map((t) => `"${t}"`).join(" or ")}${
+      `${quote(args.column)} is not a column of ${tables.map((t) => `"${t}"`).join(" or ")}${
         near === undefined ? "" : `. Did you mean "${near}"?`
       }`,
     )
@@ -417,7 +418,7 @@ export class UnknownAliasError extends SumakError {
   readonly alias: string
   constructor(args: { alias: string; inScope: readonly string[] }) {
     super(
-      `"${args.alias}" is not a table in scope here. In scope: ${args.inScope.map((a) => `"${a}"`).join(", ")}.`,
+      `${quote(args.alias)} is not a table in scope here. In scope: ${args.inScope.map((a) => `"${a}"`).join(", ")}.`,
     )
     this.name = "UnknownAliasError"
     this.alias = args.alias
@@ -707,7 +708,7 @@ export class IdentifierTooLongError extends SumakError {
   }) {
     const length = args.unit === "bytes" ? utf8Length(args.identifier) : args.identifier.length
     super(
-      `The name "${args.identifier}" is ${length} ${args.unit} long; ${args.dialect} allows ${args.limit}. Use a shorter name.`,
+      `The name ${quote(args.identifier)} is ${length} ${args.unit} long; ${args.dialect} allows ${args.limit}. Use a shorter name.`,
     )
     this.name = "IdentifierTooLongError"
     this.dialect = args.dialect
@@ -739,8 +740,8 @@ export class InvalidSchemaError extends SumakError {
  * Thrown by the {@link validators} plugin when a value supplied to an
  * INSERT or UPDATE fails one of its per-column validator predicates.
  *
- * Carries the offending `table` / `column` / `value` plus the validator's
- * own message so callers can surface a precise error to the user. The
+ * Carries the offending `table` and `column` plus the validator's own
+ * message so callers can surface a precise error to the user. The
  * `message` defaults to `"<table>.<column>: invalid value"` if the
  * validator returned `false` instead of a string.
  *
@@ -751,13 +752,14 @@ export class ValidationError extends SumakError {
   readonly code = "SUMAK_VALIDATION_FAILED"
   readonly table: string
   readonly column: string
-  readonly value: unknown
-  constructor(args: { table: string; column: string; value: unknown; message: string }) {
+  /** The refused value, only with `sumak({ errors: { params: true } })`. */
+  declare readonly value?: unknown
+  constructor(args: { table: string; column: string; value?: unknown; message: string }) {
     super(`${args.table}.${args.column}: ${args.message}`)
     this.name = "ValidationError"
     this.table = args.table
     this.column = args.column
-    this.value = args.value
+    if ("value" in args) this.value = args.value
   }
 }
 

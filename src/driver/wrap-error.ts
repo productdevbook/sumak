@@ -4,9 +4,12 @@ import { readNativeError } from "./native-error.ts"
 import { AbortError, abortError } from "./types.ts"
 import type { Driver } from "./types.ts"
 
-/** `sumak({ errors })`: what a failed statement's `DbError` carries. */
+/** `sumak({ errors })`: what a `DbError` and a `ValidationError` carry. */
 export interface ErrorOptions {
-  /** Puts the bound values on `DbError.params`. They can hold secrets. Default: false */
+  /**
+   * Puts the bound values on `DbError.params` and the refused one on `ValidationError.value`.
+   * They can hold secrets. Default: false
+   */
   readonly params?: boolean
   /** `false` rejects with the client's own error instead of a `DbError`. Default: true */
   readonly wrapDriverErrors?: boolean

@@ -37,7 +37,7 @@ describe("SQLite INSERT OR IGNORE / INSERT OR REPLACE", () => {
     const query = pgdb.insertInto("users").values({ name: "Alice" })
     // @ts-expect-error orIgnore() is not available on pg
     const ignored = query.orIgnore()
-    expect(() => ignored.toSQL()).toThrow(/SQLite-only/)
+    expect(() => ignored.toSQL()).toThrow(/Run on sqlite\./)
   })
 
   it("MySQL rejects .orIgnore() — suggests onDuplicateKeyUpdate", () => {
@@ -45,6 +45,6 @@ describe("SQLite INSERT OR IGNORE / INSERT OR REPLACE", () => {
     const query = mydb.insertInto("users").values({ name: "Alice" })
     // @ts-expect-error orIgnore() is not available on mysql
     const ignored = query.orIgnore()
-    expect(() => ignored.toSQL()).toThrow(/SQLite-only/)
+    expect(() => ignored.toSQL()).toThrow(/Run on sqlite\./)
   })
 })

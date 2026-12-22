@@ -3,7 +3,7 @@ import { isPlaceholder } from "../builder/compiled.ts"
 import { ValidationError } from "../errors.ts"
 import { columnCheck } from "../schema/row-check.ts"
 import { unwrapBound } from "../utils/bind.ts"
-import { LateValue } from "./late-bound.ts"
+import { LateValue, errorsCarryValues } from "./late-bound.ts"
 import { tableKey } from "./table-key.ts"
 import type { TableKeys } from "./table-key.ts"
 import type { PluginSchema, SumakPlugin } from "./types.ts"
@@ -51,7 +51,12 @@ function failure(
   result: false | string,
 ): ValidationError {
   const message = typeof result === "string" && result.length > 0 ? result : "invalid value"
-  return new ValidationError({ table, column, value, message })
+  return new ValidationError({
+    table,
+    column,
+    message,
+    ...(errorsCarryValues() ? { value } : {}),
+  })
 }
 
 /**
@@ -85,7 +90,8 @@ function runValidators(
  * Plugin that runs per-column validator predicates against literal
  * values supplied to INSERT and UPDATE statements. Fires before the
  * query reaches the database — invalid input is rejected with a clear
- * {@link ValidationError} at compile time, not after a round trip.
+ * {@link ValidationError} at compile time, not after a round trip. The
+ * error holds the value only with `sumak({ errors: { params: true } })`.
  *
  * Complements {@link normalizeStrings} (which *transforms* values) and
  * {@link defaults} (which *injects* values): `validators` is the one

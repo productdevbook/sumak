@@ -30,8 +30,8 @@ function refuse(reason: string): InvalidParameterError {
   return new InvalidParameterError({ position: 0, message: reason })
 }
 
-function fail(codec: string, reason: string, cause?: unknown): ResultDecodeError {
-  return new ResultDecodeError({ codec, reason, cause })
+function fail(codec: string, reason: string): ResultDecodeError {
+  return new ResultDecodeError({ codec, reason })
 }
 
 function wallClock(iso: string): string {
@@ -191,8 +191,9 @@ export const jsonCodec: Codec<unknown> = {
 export function parseJson(codec: string, text: string): unknown {
   try {
     return JSON.parse(text)
-  } catch (error) {
-    throw fail(codec, "the text is not valid JSON", error)
+  } catch {
+    // The engine's SyntaxError quotes the text, which is a value of a row.
+    throw fail(codec, "the text is not valid JSON")
   }
 }
 

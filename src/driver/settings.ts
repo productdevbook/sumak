@@ -1,5 +1,6 @@
 import { InvalidArgumentError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
+import { quote, echo } from "../utils/quote.ts"
 
 /**
  * Values the database keeps for one transaction, by name: what a row-level security policy reads.
@@ -24,13 +25,13 @@ export function assertSettingValues(settings: TransactionSettings): void {
   for (const [name, value] of Object.entries(settings)) {
     if (!NAME.test(name)) {
       throw new InvalidArgumentError(
-        `a setting name is two lower-case words with a dot, such as "app.tenant_id", got ${JSON.stringify(name)}.`,
+        `a setting name is two lower-case words with a dot, such as "app.tenant_id", got ${echo(name)}.`,
       )
     }
     const known = ["string", "boolean", "bigint"].includes(typeof value) || Number.isFinite(value)
     if (!known) {
       throw new InvalidArgumentError(
-        `the setting "${name}" must be a string, a finite number, a boolean or a bigint.`,
+        `the setting ${quote(name)} must be a string, a finite number, a boolean or a bigint.`,
       )
     }
   }

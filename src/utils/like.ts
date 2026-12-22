@@ -1,11 +1,10 @@
 import { InvalidArgumentError } from "../errors.ts"
+import { quote } from "./quote.ts"
 
 /** Checks the one-character escape of a LIKE pattern. */
 export function assertLikeEscape(escape: string): void {
   if (Array.from(escape).length !== 1) {
-    throw new InvalidArgumentError(
-      `A LIKE escape is exactly one character, got ${JSON.stringify(escape)}.`,
-    )
+    throw new InvalidArgumentError(`A LIKE escape is exactly one character, got ${quote(escape)}.`)
   }
   if (escape === "\0") {
     throw new InvalidArgumentError("A LIKE escape cannot be a NUL character.")

@@ -261,7 +261,7 @@ async function copyRows(
   }
   const query: CompiledQuery = describeStatement(
     { sql, params: [] },
-    new StatementInfo({ ...head, values: [] }),
+    new StatementInfo({ ...head, values: [] }, undefined, "COPY"),
   )
   try {
     return host.nested

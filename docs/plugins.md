@@ -286,7 +286,7 @@ List `dataMasking` before any plugin that renames outputs: when an output that h
 
 <!-- docs:use casl#casl -->
 
-`defaults({ table: { column: () => value } })` fills a column a `values()` call left out; `validators({ table: { column: (value) => true | "message" } })` throws `ValidationError` for a bad value, and `validators({ table: true })` checks each value against its column (type, length, `oneOf`); `normalizeStrings({ table: { column: ["trim", "lower"] } })` rewrites string values (`lower`, `upper`, `trim`, `trimStart`, `trimEnd`, `emptyToNull`, `collapseWhitespace`, or a function); `debugLogger({ sink, filter, slowQueryMs, params })` logs compiled and executed queries, with parameters as types unless `params` is `"show"` or a function (see [Logging](./observability.md#logging-and-sensitive-columns)).
+`defaults({ table: { column: () => value } })` fills a column a `values()` call left out; `validators({ table: { column: (value) => true | "message" } })` throws `ValidationError` for a bad value (with the table and the column, and the value only with `errors: { params: true }`), and `validators({ table: true })` checks each value against its column (type, length, `oneOf`); `normalizeStrings({ table: { column: ["trim", "lower"] } })` rewrites string values (`lower`, `upper`, `trim`, `trimStart`, `trimEnd`, `emptyToNull`, `collapseWhitespace`, or a function); `debugLogger({ sink, filter, slowQueryMs, params })` logs compiled and executed queries, with parameters as types unless `params` is `"show"` or a function (see [Logging](./observability.md#logging-and-sensitive-columns)).
 
 ```ts
 import { defaults, normalizeStrings, sumak, validators } from "sumak"

@@ -31,10 +31,10 @@ import type {
   WindowFunctionNode,
 } from "../ast/nodes.ts"
 import { ASTWalker } from "../ast/walker.ts"
-import { assertFeature } from "../dialect/features.ts"
+import { assertFeature, unsupportedForm, unsupportedFeature } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
 import { versionAtLeast } from "../dialect/version.ts"
-import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
+import { InvalidExpressionError } from "../errors.ts"
 import type { CompiledQuery } from "../types.ts"
 import { quoteAlias, quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { GUARD_PREFIX, hasCutAggregate, PACKET_COLUMN } from "../utils/json-aggregate.ts"
@@ -250,15 +250,17 @@ export class MysqlPrinter extends BasePrinter {
   #printFlatJson(node: JsonFromNode): string {
     const { query } = node
     if (query.withTies) {
-      throw new UnsupportedDialectFeatureError(
-        "mariadb",
+      throw unsupportedForm(
+        this.info,
         "WITH TIES in a query inside jsonArrayFrom() or jsonObjectFrom()",
+        ["pg", "mysql", "sqlite", "mssql"],
       )
     }
     if (query.groupBy.length > 0 || query.having || query.ctes.length > 0 || aggregates(query)) {
-      throw new UnsupportedDialectFeatureError(
-        "mariadb",
+      throw unsupportedForm(
+        this.info,
         "GROUP BY, HAVING, an aggregate, a window function or a CTE in a query inside jsonArrayFrom() or jsonObjectFrom()",
+        ["pg", "mysql", "sqlite", "mssql"],
       )
     }
     const pairs = this.jsonOutputs(node).map(({ name, shape }, i) => {
@@ -317,20 +319,14 @@ export class MysqlPrinter extends BasePrinter {
       assertFeature(this.info, "RETURNING")
     }
     if (node.onConflict) {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
-        "ON CONFLICT (use onDuplicateKeyUpdate for MySQL)",
-      )
+      throw unsupportedFeature(this.info, "ON_CONFLICT")
     }
     if (node.insertMode && node.insertMode !== "INSERT") {
       // `INSERT OR IGNORE/REPLACE/…` is SQLite syntax. MySQL has
       // `INSERT IGNORE` / `REPLACE INTO` / `ON DUPLICATE KEY UPDATE`,
       // but the shapes are different enough that silent rewriting
       // would surprise callers. Refuse and point at the MySQL path.
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
-        `${node.insertMode} (SQLite-only syntax — use onDuplicateKeyUpdate, or raw \`INSERT IGNORE\` via sql.unsafe)`,
-      )
+      throw unsupportedFeature(this.info, "INSERT_OR_IGNORE", node.insertMode)
     }
     if (node.overriding) {
       // MySQL has no `OVERRIDING` clause. AUTO_INCREMENT columns
@@ -340,9 +336,10 @@ export class MysqlPrinter extends BasePrinter {
     }
 
     if (node.ctes.length > 0 && !node.source) {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
+      throw unsupportedForm(
+        this.info,
         "WITH in front of INSERT … VALUES (MySQL takes a CTE only inside INSERT … SELECT: use fromSelect)",
+        ["pg", "sqlite", "mssql"],
       )
     }
     if (node.source && node.ctes.length > 0) {
@@ -463,9 +460,10 @@ export class MysqlPrinter extends BasePrinter {
 
   protected override printGrouping(node: GroupingExprNode): string {
     if (node.kind === "rollup") {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
+      throw unsupportedForm(
+        this.info,
         "ROLLUP beside other GROUP BY items (MySQL prints it as GROUP BY … WITH ROLLUP, so it must be the only item)",
+        ["pg", "mssql"],
       )
     }
     return super.printGrouping(node)
@@ -483,10 +481,7 @@ export class MysqlPrinter extends BasePrinter {
     // and the server would reject it at parse. Point the caller at
     // the supported forms.
     if (node.lock && node.lock.mode !== "UPDATE" && node.lock.mode !== "SHARE") {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
-        `FOR ${node.lock.mode} — MySQL supports only FOR UPDATE and FOR SHARE; use .forUpdate() or .forShare()`,
-      )
+      throw unsupportedFeature(this.info, "FOR_NO_KEY_UPDATE", `FOR ${node.lock.mode}`)
     }
     if (node.offset && !node.limit) {
       return super.printSelect({
@@ -509,9 +504,10 @@ export class MysqlPrinter extends BasePrinter {
       !this.mariadb &&
       resolved.orderBy.some((key) => needsNullKey(key) && key.expr.type !== "column_ref")
     ) {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
+      throw unsupportedForm(
+        this.info,
         "NULLS FIRST/LAST on an expression in a SELECT DISTINCT (order an outer query instead)",
+        ["pg", "sqlite", "mariadb"],
       )
     }
     return resolved
@@ -527,15 +523,15 @@ export class MysqlPrinter extends BasePrinter {
     if (node.returning.length > 0) {
       assertFeature(this.info, "RETURNING_UPDATE")
       if (joins.length > 0) {
-        throw new UnsupportedDialectFeatureError("mariadb", "RETURNING on a multi-table UPDATE")
+        throw unsupportedForm(this.info, "RETURNING on a multi-table UPDATE", ["pg", "sqlite"])
       }
     }
     if (node.ctes.length > 0) assertFeature(this.info, "WITH_BEFORE_UPDATE_DELETE")
     if (joins.length === 0) return super.printUpdate(node)
 
     if ((node.orderBy && node.orderBy.length > 0) || node.limit) {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
+      throw unsupportedForm(
+        this.info,
         "ORDER BY / LIMIT on a multi-table UPDATE (MySQL refuses them when the UPDATE has a JOIN)",
       )
     }
@@ -617,7 +613,7 @@ export class MysqlPrinter extends BasePrinter {
    */
   protected override printFrameSpec(frame: FrameSpec): string {
     if (frame.kind === "GROUPS") {
-      throw new UnsupportedDialectFeatureError("mysql", "GROUPS window frame (use ROWS or RANGE)")
+      throw unsupportedFeature(this.info, "WINDOW_FRAME_GROUPS")
     }
     if (frame.exclude !== undefined) {
       assertFeature(this.info, "FRAME_EXCLUDE")
@@ -627,10 +623,7 @@ export class MysqlPrinter extends BasePrinter {
 
   /** MySQL has no `ARRAY[...]` literal syntax. Use `JSON_ARRAY()` or raw SQL. */
   protected override printArrayExpr(_node: ArrayExprNode): string {
-    throw new UnsupportedDialectFeatureError(
-      "mysql",
-      "ARRAY[...] literal (use JSON_ARRAY(...) or raw SQL for MySQL)",
-    )
+    throw unsupportedFeature(this.info, "ARRAY_LITERALS")
   }
 
   /**
@@ -649,10 +642,7 @@ export class MysqlPrinter extends BasePrinter {
 
   /** MySQL does not implement ANSI `MERGE`; use INSERT ... ON DUPLICATE KEY UPDATE. */
   protected override printMerge(_node: import("../ast/nodes.ts").MergeNode): string {
-    throw new UnsupportedDialectFeatureError(
-      "mysql",
-      "MERGE INTO (use INSERT ... ON DUPLICATE KEY UPDATE on MySQL)",
-    )
+    throw unsupportedFeature(this.info, "MERGE_STATEMENT")
   }
 
   /**
@@ -670,19 +660,17 @@ export class MysqlPrinter extends BasePrinter {
     if (node.format === "JSON") assertFeature(this.info, "EXPLAIN_JSON")
     if (node.format) {
       if (node.format === "YAML" || node.format === "XML") {
-        throw new UnsupportedDialectFeatureError(
-          "mysql",
-          `EXPLAIN (FORMAT ${node.format}) — MySQL supports TRADITIONAL, JSON, TREE only`,
-        )
+        throw unsupportedFeature(this.info, `EXPLAIN_${node.format}` as const)
       }
       // MySQL 8.0.18–8.0.31 disallow FORMAT with ANALYZE entirely;
       // 8.0.32+ allows FORMAT=TREE with ANALYZE but still not JSON /
       // TRADITIONAL. Refuse the non-TREE combos rather than silently
       // emit SQL the server rejects.
       if (node.analyze && node.format !== "TREE") {
-        throw new UnsupportedDialectFeatureError(
-          "mysql",
+        throw unsupportedForm(
+          this.info,
           `EXPLAIN ANALYZE FORMAT=${node.format} — MySQL only supports FORMAT=TREE with ANALYZE`,
+          ["pg"],
         )
       }
       parts.push(`FORMAT=${node.format}`)
@@ -712,10 +700,7 @@ export class MysqlPrinter extends BasePrinter {
    */
   protected override printJsonAccess(node: import("../ast/nodes.ts").JsonAccessNode): string {
     if (node.operator === "#>" || node.operator === "#>>") {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
-        `${node.operator} JSON path operator — use JSON_EXTRACT(expr, '$.a.b') or chained '->' on MySQL`,
-      )
+      throw unsupportedFeature(this.info, "JSON_PATH_ARROW", `${node.operator} JSON path operator`)
     }
     assertFeature(this.info, "JSON_ARROW")
     const pathLiteral = jsonPathLiteral(node.path, "mysql")
@@ -729,7 +714,7 @@ export class MysqlPrinter extends BasePrinter {
     if (node.returning.length > 0) {
       assertFeature(this.info, "RETURNING_DELETE")
       if (joins.length > 0) {
-        throw new UnsupportedDialectFeatureError("mariadb", "RETURNING on a multi-table DELETE")
+        throw unsupportedForm(this.info, "RETURNING on a multi-table DELETE", ["pg", "sqlite"])
       }
     }
     if (node.ctes.length > 0) assertFeature(this.info, "WITH_BEFORE_UPDATE_DELETE")
@@ -739,8 +724,8 @@ export class MysqlPrinter extends BasePrinter {
     // MySQL rejects at parse.
     if (joins.length > 0) {
       if ((node.orderBy && node.orderBy.length > 0) || node.limit) {
-        throw new UnsupportedDialectFeatureError(
-          "mysql",
+        throw unsupportedForm(
+          this.info,
           "ORDER BY / LIMIT on a multi-table DELETE (MySQL refuses them when the DELETE has a JOIN)",
         )
       }
@@ -784,10 +769,7 @@ export class MysqlPrinter extends BasePrinter {
     }
     if (node.lateral) assertFeature(this.info, "LATERAL_JOIN")
     if (node.joinType === "FULL") {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
-        "FULL JOIN (union a LEFT JOIN with a RIGHT JOIN instead)",
-      )
+      throw unsupportedFeature(this.info, "FULL_OUTER_JOIN")
     }
     return super.printJoin(node)
   }
@@ -890,9 +872,10 @@ export class MysqlPrinter extends BasePrinter {
       )
     }
     if (separator.type !== "literal" || typeof separator.value !== "string") {
-      throw new UnsupportedDialectFeatureError(
-        "mysql",
+      throw unsupportedForm(
+        this.info,
         "STRING_AGG with a separator that is not a string literal (GROUP_CONCAT's SEPARATOR cannot be a parameter)",
+        ["pg", "sqlite"],
       )
     }
     let inner = `${node.distinct ? "DISTINCT " : ""}${this.printExpression(expr)}`
@@ -934,7 +917,7 @@ export class MysqlPrinter extends BasePrinter {
       case "ISOYEAR":
         return this.withAlias(node, `(YEARWEEK(${x()}, 3) DIV 100)`)
     }
-    throw new UnsupportedDialectFeatureError("mysql", `EXTRACT(${field} FROM …)`)
+    throw this.unsupportedExtract(field)
   }
 
   protected override printIsJson(node: IsJsonNode): string {

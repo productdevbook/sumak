@@ -1,5 +1,6 @@
+import { unsupportedForm } from "../dialect/features.ts"
 import type { Driver } from "../driver/types.ts"
-import { InvalidArgumentError, UnsupportedDialectFeatureError } from "../errors.ts"
+import { InvalidArgumentError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
 import { filterIntrospected } from "./filter.ts"
 import { generateSchemaCode } from "./generate.ts"
@@ -58,10 +59,10 @@ async function read(
   options: NonNullable<Parameters<typeof introspect>[2]>,
 ): Promise<IntrospectedSchema> {
   if (dialect !== "pg" && options.schemas !== undefined) {
-    throw new UnsupportedDialectFeatureError(dialect, "selecting several schemas")
+    throw unsupportedForm(dialect, "selecting several schemas", ["pg"])
   }
   if (dialect !== "pg" && (options.roles?.length ?? 0) > 0) {
-    throw new UnsupportedDialectFeatureError(dialect, "introspecting roles")
+    throw unsupportedForm(dialect, "introspecting roles", ["pg"])
   }
   switch (dialect) {
     case "pg":

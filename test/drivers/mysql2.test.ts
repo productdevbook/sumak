@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { mysql2Driver } from "../../src/drivers/mysql2.ts"
+import { ResultDecodeError } from "../../src/errors.ts"
 import { usersDb } from "../driver/recording-driver.ts"
 
 // mysql2's promise pool returns `[rowsOrOkPacket, fields]`. The adapter
@@ -175,5 +176,20 @@ describe("mysql2Driver", () => {
     expect(pool.connLog).toHaveLength(2)
     expect(pool.released).toBe(1)
     expect(mysql2Driver({ query: pool.query })).toMatchObject({ connection: "single" })
+  })
+})
+
+describe("mysql2Driver — JSON sent as text", () => {
+  it("text that is not JSON throws a ResultDecodeError without the text", async () => {
+    const driver = mysql2Driver({
+      query: async () => [[{ doc: "s3ntinel-value" }], [{ name: "doc", columnType: 252 }]],
+    })
+    const error = await driver
+      .query("SELECT doc FROM t", [], { hints: { json: ["doc"] } })
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(ResultDecodeError)
+    expect(error).toMatchObject({ codec: "json", column: "doc" })
+    expect((error as Error).cause).toBeUndefined()
+    expect((error as Error).stack).not.toContain("s3ntinel")
   })
 })

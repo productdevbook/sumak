@@ -1,6 +1,7 @@
 import type { Driver } from "../driver/types.ts"
 import { InvalidArgumentError } from "../errors.ts"
 import { HISTORY_TABLE } from "../migrate/history-table.ts"
+import { quote } from "../utils/quote.ts"
 import { isDefaultName, ownType } from "./own-type.ts"
 import type { ReadType } from "./own-type.ts"
 import { introspectPgObjects, notExtensionOwned } from "./pg-objects.ts"
@@ -55,7 +56,7 @@ async function withRoles(
   const missing = names.filter((n) => !found.has(n))
   if (missing.length > 0) {
     throw new InvalidArgumentError(
-      `introspect: role ${missing.map((n) => `"${n}"`).join(", ")} does not exist`,
+      `introspect: role ${missing.map(quote).join(", ")} does not exist`,
     )
   }
   const rows = await readGrantRows(driver, namespaces, names)

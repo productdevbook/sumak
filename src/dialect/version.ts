@@ -1,5 +1,6 @@
 import { InvalidConfigError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
+import { echo } from "../utils/quote.ts"
 
 export type Engine = "pg" | "mysql" | "mariadb" | "sqlite" | "mssql"
 
@@ -43,7 +44,7 @@ export function engineOf(name: SQLDialect, flavor?: "mysql" | "mariadb"): Engine
 
 function reject(engine: Engine, given: unknown, why: string): never {
   throw new InvalidConfigError(
-    `${ENGINE_NAMES[engine]} version ${JSON.stringify(given)} ${why}; the oldest supported is ${MINIMUM_VERSIONS[engine].raw}`,
+    `${ENGINE_NAMES[engine]} version ${echo(given)} ${why}; the oldest supported is ${MINIMUM_VERSIONS[engine].raw}`,
     "dialect.version",
   )
 }

@@ -1,7 +1,8 @@
 import type { ExpressionNode, InsertNode } from "../ast/nodes.ts"
 import { hasParameter } from "../ast/parameterless.ts"
 import { isPlaceholder } from "../builder/compiled.ts"
-import { InvalidQueryError, UnsupportedDialectFeatureError } from "../errors.ts"
+import { unsupportedForm } from "../dialect/features.ts"
+import { InvalidQueryError } from "../errors.ts"
 import type { ColumnBuilder } from "../schema/column.ts"
 import { Bound } from "../utils/bind.ts"
 
@@ -95,7 +96,7 @@ export function unnestTypes(
     if (def === undefined) fail(node, column, "is not in the schema, so its type is not known")
     const dataType = def.dialectTypes === undefined ? def.dataType : def.dialectTypes.pg
     if (dataType === undefined) {
-      throw new UnsupportedDialectFeatureError("pg", `customType ${def.dataType}`)
+      throw unsupportedForm("pg", `customType ${def.dataType}`)
     }
     if (def.arrayDims !== undefined || dataType.trim().endsWith("]")) {
       fail(node, column, "is an array, which unnest would flatten")

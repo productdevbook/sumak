@@ -15,6 +15,7 @@ import {
   NoReturningError,
   UnsupportedDriverFeatureError,
 } from "../../src/errors.ts"
+import { echo } from "../../src/utils/quote.ts"
 import { mockDriver } from "../helpers/driver.ts"
 import { usersDb } from "./recording-driver.ts"
 
@@ -242,7 +243,7 @@ describe(".stream({ batchSize })", () => {
     const error = await drain(rows).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(InvalidArgumentError)
     expect((error as Error).message).toBe(
-      `batchSize must be a positive integer, got ${String(batchSize)}.`,
+      `batchSize must be a positive integer, got ${echo(batchSize)}.`,
     )
     expect(log).toEqual([])
   })

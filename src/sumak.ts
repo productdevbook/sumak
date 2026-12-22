@@ -104,6 +104,7 @@ import type { CompiledQuery, SQLDialect } from "./types.ts"
 import { editDistance } from "./utils/edit-distance.ts"
 import { GUARD_PREFIX, PACKET_COLUMN } from "./utils/json-aggregate.ts"
 import { assertParameterCount } from "./utils/limits.ts"
+import { quote, echo } from "./utils/quote.ts"
 
 export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDialect> {
   /** The database dialect: `pgDialect()`, `mysqlDialect()`, `sqliteDialect()` or `mssqlDialect()`. Required. */
@@ -165,8 +166,9 @@ export interface SumakConfig<S extends AnySchema, D extends SQLDialect = SQLDial
    */
   defaults?: Pick<RunOptions, "timeoutMs">
   /**
-   * What a failed statement's `DbError` carries: `params` (default false), the caller's stack
-   * (`callSite`, default true), or no `DbError` at all (`wrapDriverErrors: false`).
+   * What an error carries: the values on a `DbError` and a `ValidationError` (`params`, default
+   * false), the caller's stack on a `DbError` (`callSite`, default true), or no `DbError` at all
+   * (`wrapDriverErrors: false`).
    */
   errors?: ErrorOptions
 }
@@ -200,7 +202,7 @@ function assertKnownOptions(config: object): void {
   for (const key of Object.keys(config)) {
     if (Object.hasOwn(CONFIG_KEYS, key)) continue
     if (Object.hasOwn(REMOVED_KEYS, key)) {
-      throw new InvalidConfigError(`unknown option "${key}": ${REMOVED_KEYS[key]}`, key)
+      throw new InvalidConfigError(`unknown option ${quote(key)}: ${REMOVED_KEYS[key]}`, key)
     }
     let best: string | undefined
     let bestDistance = 3
@@ -213,8 +215,8 @@ function assertKnownOptions(config: object): void {
     }
     throw new InvalidConfigError(
       best === undefined
-        ? `unknown option "${key}"; the options are ${known.join(", ")}`
-        : `unknown option "${key}" (did you mean "${best}"?)`,
+        ? `unknown option ${quote(key)}; the options are ${known.join(", ")}`
+        : `unknown option ${quote(key)} (did you mean "${best}"?)`,
       key,
     )
   }
@@ -284,21 +286,21 @@ export function sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>(
     !(Number.isSafeInteger(config.maxParameters) && config.maxParameters > 0)
   ) {
     throw new InvalidConfigError(
-      `maxParameters must be a positive integer, got ${String(config.maxParameters)}.`,
+      `maxParameters must be a positive integer, got ${echo(config.maxParameters)}.`,
       "maxParameters",
     )
   }
   assertListenerOptions(config)
   if (config.inList !== undefined && config.inList !== "values" && config.inList !== "array") {
     throw new InvalidConfigError(
-      `inList must be "values" or "array", got ${JSON.stringify(config.inList)}.`,
+      `inList must be "values" or "array", got ${echo(config.inList)}.`,
       "inList",
     )
   }
   const timeoutMs = config.defaults?.timeoutMs ?? 0
   if (!isTimeout(timeoutMs)) {
     throw new InvalidConfigError(
-      `defaults.timeoutMs must be an integer from 0 to 2147483647, got ${String(timeoutMs)}.`,
+      `defaults.timeoutMs must be an integer from 0 to 2147483647, got ${echo(timeoutMs)}.`,
       "defaults.timeoutMs",
     )
   }
@@ -1108,7 +1110,12 @@ function lower(core: Core, node: ASTNode, binding?: Binding): ASTNode {
   let ast = runBeforeHooks(core, node)
   if (core.optimize) ast = optimize(ast, core.optimize)
   const scoped = ast
-  ast = withBinding(binding, () => core.manager.transformNode(scoped), core.context)
+  ast = withBinding(
+    binding,
+    () => core.manager.transformNode(scoped),
+    core.context,
+    core.errors?.params === true,
+  )
   if (core.normalize !== false) ast = normalizeQuery(ast, core.normalize)
 
   assertFiltersRows(ast, core.dialect.name)
@@ -1137,7 +1144,10 @@ function compileWith(
   }
   if (typeof node.type === "string" && node.type.startsWith("tcl_")) {
     const tcl = node as TclNode
-    return describeStatement(new TclPrinter(core.dialect.name).print(tcl), new StatementInfo(tcl))
+    return describeStatement(
+      new TclPrinter(core.dialect.name, core.dialect).print(tcl),
+      new StatementInfo(tcl),
+    )
   }
 
   const ast = lower(core, node as ASTNode, binding)

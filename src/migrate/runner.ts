@@ -1,16 +1,16 @@
 import type { AlterTableAction, DDLNode } from "../ast/ddl-nodes.ts"
 import { compileDDL } from "../builder/ddl/db.ts"
-import { FEATURES, supportsFeature } from "../dialect/features.ts"
+import { FEATURES, supportsFeature, unsupportedForm } from "../dialect/features.ts"
 import {
   SumakError,
-  UnsupportedDialectFeatureError,
   ConnectionNotSupportedError,
   InvalidMigrationPlanError,
   InvalidConfigError,
 } from "../errors.ts"
 import { mapColumnType } from "../printer/ddl-types.ts"
 import type { CompiledQuery } from "../types.ts"
-import { quoteIdentifier } from "../utils/identifier.ts"
+import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
+import { echo, cutSql } from "../utils/quote.ts"
 import { assertDataFits } from "./data-checks.ts"
 import type { MigrationDb } from "./db.ts"
 import type { DiffOptions, SchemaLike } from "./diff.ts"
@@ -213,9 +213,10 @@ function assertIndexableColumns(dialect: string, after: SchemaLike): void {
           ...(builder._def.enumName === undefined ? {} : { enumName: builder._def.enumName }),
         })
         if (mapped.unkeyable) {
-          throw new UnsupportedDialectFeatureError(
+          throw unsupportedForm(
             dialect,
             `index "${index.name}" on "${tableName}"."${name}" of type ${mapped.type} (use varchar(n) for a column that is indexed)`,
+            ["pg", "sqlite"],
           )
         }
       }
@@ -247,7 +248,7 @@ function assertTimeout(option: string, value: number | undefined, min: number): 
   if (value === undefined) return
   if (Number.isInteger(value) && value >= min && value <= MAX_TIMEOUT_MS) return
   throw new InvalidConfigError(
-    `${option} takes a whole number of milliseconds from ${min} to ${MAX_TIMEOUT_MS}, got ${String(value)}`,
+    `${option} takes a whole number of milliseconds from ${min} to ${MAX_TIMEOUT_MS}, got ${echo(value)}`,
     option,
   )
 }
@@ -655,7 +656,9 @@ async function executeSteps(
       try {
         await db.executeCompiledNoRows(step, NO_LIMIT)
       } catch (cause) {
+        const invalidIndexes = ctx.transactional ? [] : await invalidIndexesAfter(db, step.sql)
         throw new MigrationStepError({
+          invalidIndexes,
           index: committed.length + index,
           total: ctx.total,
           sql: step.sql,
@@ -681,6 +684,41 @@ function isConcurrent(node: DDLNode | undefined): boolean {
   return node !== undefined && "concurrently" in node && node.concurrently === true
 }
 
+const NAME = String.raw`(?:"(?:[^"]|"")+"|[\w$\u0080-\uFFFF]+)`
+const CONCURRENT_BUILD = new RegExp(
+  String.raw`\bCREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+(?:IF\s+NOT\s+EXISTS\s+)?(${NAME})\s+ON\s+(?:ONLY\s+)?(${NAME}(?:\s*\.\s*${NAME})*)`,
+  "i",
+)
+
+/**
+ * The index a failed `CREATE INDEX CONCURRENTLY` left invalid, quoted; empty when it left none. Other
+ * invalid indexes of the database are not named, nor is one another session is still building.
+ *
+ * @internal
+ */
+export async function invalidIndexesAfter(db: MigrationDb, sql: string): Promise<string[]> {
+  const build = db.dialectName() === "pg" ? CONCURRENT_BUILD.exec(sql) : null
+  if (build === null) return []
+  try {
+    const rows = await db.driverOrNull()!.query(
+      `SELECT c.relname AS name, CASE WHEN pg_table_is_visible(c.oid) THEN NULL ELSE n.nspname END AS namespace
+         FROM pg_index i
+         JOIN pg_class c ON c.oid = i.indexrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE NOT i.indisvalid AND c.relkind = 'i'
+          AND c.relname = (parse_ident($1::text))[1] AND i.indrelid = to_regclass($2::text)
+          AND NOT EXISTS (SELECT 1 FROM pg_stat_progress_create_index p WHERE p.index_relid = c.oid)`,
+      [build[1], build[2]],
+    )
+    return rows.map((r) =>
+      quoteTableRef(String(r.name), "pg", r.namespace === null ? undefined : String(r.namespace)),
+    )
+  } catch {
+    // The failure of the build is what the caller has to see, also when its connection is gone.
+    return []
+  }
+}
+
 /**
  * Thrown by `applyMigration` / `runPlan` when a step fails. `cause` is what the statement rejected
  * with: a `DbError`, whose own `cause` is the client's error. `index` is the zero-based position in
@@ -697,6 +735,15 @@ export class MigrationStepError extends SumakError {
   readonly transactional: boolean
   /** The migration file whose statement failed; absent when a plan ran. */
   declare readonly file?: string
+  /**
+   * After a failed PostgreSQL `CREATE INDEX CONCURRENTLY`: the index it left INVALID, quoted. Drop it
+   * before the migration runs again, or its name is taken.
+   *
+   * @example
+   * error.invalidIndexes // ['"users_email_idx"']
+   * // DROP INDEX CONCURRENTLY "users_email_idx"
+   */
+  declare readonly invalidIndexes?: readonly string[]
 
   constructor(args: {
     index: number
@@ -707,6 +754,7 @@ export class MigrationStepError extends SumakError {
     dialect: string
     cause: unknown
     file?: string
+    invalidIndexes?: readonly string[]
   }) {
     const n = args.applied.length
     const count = `${n} earlier statement${n === 1 ? "" : "s"} stay${n === 1 ? "s" : ""} applied because`
@@ -722,9 +770,15 @@ export class MigrationStepError extends SumakError {
               : "the migration ran without a transaction"
           }`
     const where = args.file === undefined ? "" : ` of ${args.file}`
-    super(`step ${args.index + 1}/${args.total}${where} failed: ${args.sql}; ${tail}`, {
-      cause: args.cause,
-    })
+    const invalid = args.invalidIndexes ?? []
+    const drops =
+      invalid.length === 0
+        ? ""
+        : `; ${invalid.map((name) => `DROP INDEX CONCURRENTLY ${name}`).join("; ")} before running again, ${invalid.length === 1 ? "the index is" : "the indexes are"} INVALID`
+    super(
+      `step ${args.index + 1}/${args.total}${where} failed: ${cutSql(args.sql)}; ${tail}${drops}`,
+      { cause: args.cause },
+    )
     this.name = "MigrationStepError"
     this.index = args.index
     this.total = args.total
@@ -732,6 +786,7 @@ export class MigrationStepError extends SumakError {
     this.applied = [...args.applied]
     this.transactional = args.transactional
     if (args.file !== undefined) this.file = args.file
+    if (invalid.length > 0) this.invalidIndexes = [...invalid]
   }
 }
 

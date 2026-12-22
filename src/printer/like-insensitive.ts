@@ -1,12 +1,14 @@
 import type { BinaryOpNode } from "../ast/nodes.ts"
-import { UnsupportedDialectFeatureError } from "../errors.ts"
+import { unsupportedForm } from "../dialect/features.ts"
+import type { Engine } from "../dialect/version.ts"
 
 /** `LOWER(a) LIKE LOWER(b)` for the engines without ILIKE. @internal */
-export function lowerBothSides(node: BinaryOpNode, dialect: string): BinaryOpNode {
+export function lowerBothSides(node: BinaryOpNode, dialect: Engine): BinaryOpNode {
   if (node.escape !== undefined && node.escape.toLowerCase() !== node.escape.toUpperCase()) {
-    throw new UnsupportedDialectFeatureError(
+    throw unsupportedForm(
       dialect,
       `a letter as the escape of a case-insensitive LIKE (the pattern is lower-cased, and ${JSON.stringify(node.escape)} with it; use a character without case)`,
+      ["pg"],
     )
   }
   return {

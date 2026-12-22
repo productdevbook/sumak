@@ -1,4 +1,5 @@
 import { ConflictingClausesError, InvalidArgumentError } from "../errors.ts"
+import { quote, echo } from "../utils/quote.ts"
 
 const TABLE_HINTS = [
   "NOLOCK",
@@ -90,7 +91,7 @@ function record(value: unknown, where: string, keys: readonly string[]): Record<
   for (const key of Object.keys(value)) {
     if (!keys.includes(key)) {
       throw new InvalidArgumentError(
-        `${where} has no "${key}"; it takes ${keys.map((k) => `"${k}"`).join(", ")}`,
+        `${where} has no ${quote(key)}; it takes ${keys.map((k) => `"${k}"`).join(", ")}`,
       )
     }
   }
@@ -106,7 +107,7 @@ function names(value: unknown, where: string): readonly string[] {
 
 function indexName(value: unknown, where: string): string {
   if (typeof value !== "string" || value === "") {
-    throw new InvalidArgumentError(`${where} takes an index name, got ${JSON.stringify(value)}`)
+    throw new InvalidArgumentError(`${where} takes an index name, got ${echo(value)}`)
   }
   return value
 }
@@ -114,7 +115,7 @@ function indexName(value: unknown, where: string): string {
 function allowed<T extends string>(value: unknown, list: readonly T[], where: string): T {
   if (typeof value === "string" && (list as readonly string[]).includes(value)) return value as T
   throw new InvalidArgumentError(
-    `${where} does not take ${JSON.stringify(value)}; it takes one of: ${list.join(", ")}`,
+    `${where} does not take ${echo(value)}; it takes one of: ${list.join(", ")}`,
   )
 }
 
@@ -220,11 +221,11 @@ export function checkTableSample(value: unknown): TableSample {
   const { percent, seed } = given
   if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0 || percent > 100) {
     throw new InvalidArgumentError(
-      `tableSample() percent is a number from 0 to 100, got ${String(percent)}`,
+      `tableSample() percent is a number from 0 to 100, got ${echo(percent)}`,
     )
   }
   if (seed !== undefined && !Number.isSafeInteger(seed)) {
-    throw new InvalidArgumentError(`tableSample() seed is a whole number, got ${String(seed)}`)
+    throw new InvalidArgumentError(`tableSample() seed is a whole number, got ${echo(seed)}`)
   }
   return Object.freeze({
     method,

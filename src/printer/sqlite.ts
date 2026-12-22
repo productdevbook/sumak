@@ -21,9 +21,9 @@ import type {
   UpdateNode,
   ValuesClauseNode,
 } from "../ast/nodes.ts"
-import { assertFeature } from "../dialect/features.ts"
+import { assertFeature, unsupportedFeature, unsupportedForm } from "../dialect/features.ts"
 import type { Dialect } from "../dialect/types.ts"
-import { InvalidExpressionError, UnsupportedDialectFeatureError } from "../errors.ts"
+import { InvalidExpressionError } from "../errors.ts"
 import { quoteAlias, quoteIdentifier } from "../utils/identifier.ts"
 import { jsonPathLiteral } from "../utils/json-path.ts"
 import { quoteStringLiteral } from "../utils/security.ts"
@@ -233,10 +233,7 @@ export class SqlitePrinter extends BasePrinter {
 
   /** SQLite has no `ARRAY[...]` literal syntax. */
   protected override printArrayExpr(_node: ArrayExprNode): string {
-    throw new UnsupportedDialectFeatureError(
-      "sqlite",
-      "ARRAY[...] literal (SQLite has no array literal — use JSON arrays or raw SQL)",
-    )
+    throw unsupportedFeature(this.info, "ARRAY_LITERALS")
   }
 
   /** SQLite has no ANY/ALL quantified comparison. */
@@ -247,10 +244,7 @@ export class SqlitePrinter extends BasePrinter {
 
   /** SQLite does not implement ANSI `MERGE`; use INSERT ... ON CONFLICT DO UPDATE. */
   protected override printMerge(_node: import("../ast/nodes.ts").MergeNode): string {
-    throw new UnsupportedDialectFeatureError(
-      "sqlite",
-      "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite)",
-    )
+    throw unsupportedFeature(this.info, "MERGE_STATEMENT")
   }
 
   /**
@@ -261,10 +255,7 @@ export class SqlitePrinter extends BasePrinter {
    */
   protected override printJsonAccess(node: import("../ast/nodes.ts").JsonAccessNode): string {
     if (node.operator === "#>" || node.operator === "#>>") {
-      throw new UnsupportedDialectFeatureError(
-        "sqlite",
-        `${node.operator} JSON path operator — use json_extract(expr, '$.a.b') or chained '->' on SQLite`,
-      )
+      throw unsupportedFeature(this.info, "JSON_PATH_ARROW", `${node.operator} JSON path operator`)
     }
     const pathLiteral = jsonPathLiteral(node.path, "sqlite")
     const result = `${this.printExpression(node.expr)}${node.operator}${pathLiteral}`
@@ -279,16 +270,18 @@ export class SqlitePrinter extends BasePrinter {
    */
   protected override printExplain(node: import("../ast/nodes.ts").ExplainNode): string {
     if (node.analyze) {
-      throw new UnsupportedDialectFeatureError(
-        "sqlite",
-        "EXPLAIN ANALYZE (SQLite has no equivalent — use EXPLAIN QUERY PLAN via raw SQL)",
-      )
+      throw unsupportedFeature(this.info, "EXPLAIN_ANALYZE")
     }
     if (node.format) {
-      throw new UnsupportedDialectFeatureError(
-        "sqlite",
-        "EXPLAIN (FORMAT ...) (SQLite only supports bare EXPLAIN and EXPLAIN QUERY PLAN)",
-      )
+      const { format } = node
+      if (format === "TEXT" || format === "TRADITIONAL") {
+        throw unsupportedForm(
+          this.info,
+          `EXPLAIN (FORMAT ${format})`,
+          format === "TEXT" ? ["pg"] : ["mysql", "mariadb"],
+        )
+      }
+      throw unsupportedFeature(this.info, `EXPLAIN_${format}` as const)
     }
     return super.printExplain(node)
   }
@@ -341,9 +334,10 @@ export class SqlitePrinter extends BasePrinter {
       case "LEAST":
         // Single-arg MAX/MIN is the aggregate form, not the scalar.
         if (node.args.length < 2) {
-          throw new UnsupportedDialectFeatureError(
-            "sqlite",
+          throw unsupportedForm(
+            this.info,
             `${upper} requires 2+ args on SQLite (single-arg MAX/MIN is the aggregate form, not scalar)`,
+            ["pg", "mssql"],
           )
         }
         return this.printCallBody({ ...node, name: upper === "GREATEST" ? "MAX" : "MIN" })
@@ -384,7 +378,7 @@ export class SqlitePrinter extends BasePrinter {
       case "ISODOW":
         return this.withAlias(node, `((${part("%w")} + 6) % 7 + 1)`)
     }
-    throw new UnsupportedDialectFeatureError("sqlite", `EXTRACT(${field} FROM …)`)
+    throw this.unsupportedExtract(field)
   }
 
   protected override printIsJson(node: IsJsonNode): string {
@@ -434,9 +428,10 @@ export class SqlitePrinter extends BasePrinter {
         return "(abs(random() % 1000000007) / 1000000007.0)"
       case "trunc":
         if ((second as LiteralNode).value !== 0) {
-          throw new UnsupportedDialectFeatureError(
-            "sqlite",
+          throw unsupportedForm(
+            this.info,
             "trunc() with digits (SQLite's trunc() cuts to a whole number — scale the value, or use round())",
+            ["pg", "mysql", "mariadb", "mssql"],
           )
         }
         return this.printNamed(node, "trunc", [first!])

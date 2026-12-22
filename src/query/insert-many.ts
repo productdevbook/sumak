@@ -4,6 +4,7 @@ import type { StatementCall } from "../driver/batch.ts"
 import type { RunOptions } from "../driver/execute.ts"
 import { InvalidArgumentError, NoReturningError, ParameterLimitError } from "../errors.ts"
 import type { SQLDialect } from "../types.ts"
+import { echo } from "../utils/quote.ts"
 import { executorOf, statementCall } from "./batch-item.ts"
 import type { Aliased, ExpressionLike } from "./expression.ts"
 import type { Gate } from "./gate.ts"
@@ -251,9 +252,7 @@ export function insertMany<DB, T extends keyof DB & string, Dia extends SQLDiale
     throw new InvalidArgumentError("db.insertMany() takes an array of rows.")
   }
   if (chunkSize !== undefined && (!Number.isSafeInteger(chunkSize) || chunkSize < 1)) {
-    throw new InvalidArgumentError(
-      `chunkSize must be a positive integer, got ${String(chunkSize)}.`,
-    )
+    throw new InvalidArgumentError(`chunkSize must be a positive integer, got ${echo(chunkSize)}.`)
   }
   return new InsertManyBuilder<DB, T, Dia>(
     ctx,

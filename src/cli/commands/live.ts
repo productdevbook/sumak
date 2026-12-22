@@ -7,6 +7,7 @@ import { readLiveSchema } from "../../migrate/live.ts"
 import type { LiveSchema } from "../../migrate/live.ts"
 import type { MigrationOptions, MigrationPlan } from "../../migrate/runner.ts"
 import type { Sumak } from "../../sumak.ts"
+import { quote } from "../../utils/quote.ts"
 import type { Flags } from "../args.ts"
 import type { Context } from "../context.ts"
 import { CliError } from "../errors.ts"
@@ -69,7 +70,7 @@ export const failsOnWarning = (flags: Flags, findings: readonly Finding[]): bool
 
 export function requireFailOn({ "fail-on": level }: Flags): void {
   if (level === undefined || level === "warning") return
-  throw new CliError("SUMAK_CLI_USAGE", `--fail-on takes warning, got "${String(level)}"`)
+  throw new CliError("SUMAK_CLI_USAGE", `--fail-on takes warning, got ${quote(String(level))}`)
 }
 
 export function printSteps(

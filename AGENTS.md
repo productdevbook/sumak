@@ -128,7 +128,7 @@ src/testing/
 src/utils/
   array-element.ts bind.ts constraint-name.ts edit-distance.ts globs.ts identifier.ts integer.ts
   json-aggregate.ts json-element.ts json-path.ts json-text.ts like.ts limits.ts nested-statement.ts
-  param.ts raw-sentinel.ts security.ts suggest.ts table-ref.ts utf8.ts
+  param.ts quote.ts raw-sentinel.ts security.ts suggest.ts table-ref.ts utf8.ts
 ```
 
 <!-- tree:end -->

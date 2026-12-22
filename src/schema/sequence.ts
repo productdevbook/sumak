@@ -1,4 +1,5 @@
 import { InvalidSchemaError } from "../errors.ts"
+import { quote } from "../utils/quote.ts"
 
 export type SequenceType = "smallint" | "integer" | "bigint"
 
@@ -40,7 +41,7 @@ export function sequence(options: SequenceOptions = {}): SequenceDef {
   for (const key of Object.keys(options)) {
     if (!OPTION_KEYS.has(key)) {
       throw new InvalidSchemaError(
-        `sequence(): unknown option "${key}"; the options are ${[...OPTION_KEYS].join(", ")}`,
+        `sequence(): unknown option ${quote(key)}; the options are ${[...OPTION_KEYS].join(", ")}`,
       )
     }
   }

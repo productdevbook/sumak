@@ -12,6 +12,7 @@ import type {
 } from "../driver/types.ts"
 import { abortError, withSignal } from "../driver/types.ts"
 import { InvalidConfigError, TransactionRolledBackError } from "../errors.ts"
+import { echo } from "../utils/quote.ts"
 import { onceInSession } from "./init.ts"
 import { pgText } from "./pg-text.ts"
 import { ready } from "./ready.ts"
@@ -113,7 +114,7 @@ function dialectOf(adapter: string | undefined): "pg" | "mysql" {
       return "mysql"
     default:
       throw new InvalidConfigError(
-        `bunSqlDriver takes a Bun.SQL for PostgreSQL, MySQL or MariaDB, this one is for ${String(adapter)}; bunSqliteDriver of "sumak/drivers/bun-sqlite" takes a Database of bun:sqlite`,
+        `bunSqlDriver takes a Bun.SQL for PostgreSQL, MySQL or MariaDB, this one is for ${echo(adapter)}; bunSqliteDriver of "sumak/drivers/bun-sqlite" takes a Database of bun:sqlite`,
         "sql.options.adapter",
       )
   }

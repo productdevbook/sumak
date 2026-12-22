@@ -107,6 +107,10 @@ db.dialect.capabilities.nativeBoolean // true on PostgreSQL only
 The same query is not printed the same everywhere; each printer follows what its parser accepts.
 
 - **String literals.** A backslash is doubled only on MySQL, where it is an escape character. PostgreSQL, SQLite and SQL Server keep it as written. SQL Server literals carry `N`, so non-ASCII text survives. A NUL character throws.
+- **Names.** A NUL character in a table, column or alias name throws `UnsafeInputError` on every dialect. A character above U+FFFF (an emoji) throws on MySQL and MariaDB, which do not accept one in a name.
+- **`sql_mode` on MySQL and MariaDB.** sumak prints for the default `sql_mode` and does not read or set the mode of your connection. Two modes are not supported:
+  - `NO_BACKSLASH_ESCAPES`: a backslash is then an ordinary character, so the doubled backslash of a literal sumak prints is stored as two. `mysql2` writes the parameters into the SQL text itself: from 3.25 it escapes them for the mode of the session, and an older one always escapes a quote with a backslash, so in this mode a quote in a value ends the text (SQL injection). Do not combine this mode with a `mysql2` below 3.25.
+  - `ANSI_QUOTES`: `"x"` is then a name instead of a text. sumak prints names in backticks and texts in single quotes, so its own SQL reads the same; the double quotes in your raw SQL do not.
 - **JSON keys** are quoted as JSONPath members on MySQL and SQLite: `.text("a.b")` reads the key `a.b`. A double quote in a key is written `\u0022` on SQLite.
 - **SQL Server.** A boolean predicate in value position prints as `CASE WHEN … END`, `where(or())` prints `(1=0)`, and MERGE ends with `;`. `anyOf` and `allOf` take an array or a subquery and are exported from `sumak/pg`, `sumak/mysql` and `sumak/mssql`.
 - **MySQL.** A multi-table UPDATE qualifies its SET columns and refuses `orderBy` and `limit`. The CTE of `INSERT … SELECT` goes where MySQL parses it: `insertInto().with().values()` throws, use `fromSelect`.

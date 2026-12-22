@@ -1,5 +1,6 @@
 import { InvalidExpressionError } from "../errors.ts"
 import { notifyUnsafeUsage } from "../security.ts"
+import { quote, echo } from "../utils/quote.ts"
 import { validateFunctionName } from "../utils/security.ts"
 import { fn as rawFn, lit as rawLit, star as rawStar } from "./expression.ts"
 import { MSSQL_ACTION_FUNCTION_NAME } from "./mssql-action.ts"
@@ -71,7 +72,7 @@ const SEQUENCE_NAME_RE = /^[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)?
 function validateSequenceName(name: string): void {
   if (typeof name !== "string" || !SEQUENCE_NAME_RE.test(name)) {
     throw new InvalidExpressionError(
-      `Sequence name "${String(name)}" is invalid — must be a SQL identifier ` +
+      `Sequence name ${quote(String(name))} is invalid — must be a SQL identifier ` +
         `(optionally schema-qualified as "schema.seq"). Reach for sql.unsafe() ` +
         "if your sequence name is genuinely exotic.",
     )
@@ -190,12 +191,12 @@ export function dateInterval(
 ): ExpressionNode {
   if (!Number.isFinite(amount) || !Number.isInteger(amount)) {
     throw new InvalidExpressionError(
-      `${fnName}(): amount must be a finite integer, got ${String(amount)}.`,
+      `${fnName}(): amount must be a finite integer, got ${echo(amount)}.`,
     )
   }
   if (!DATE_INTERVAL_UNITS.has(unit)) {
     throw new InvalidExpressionError(
-      `${fnName}(): unknown unit "${String(unit)}". Allowed: ${Array.from(DATE_INTERVAL_UNITS).join(", ")}.`,
+      `${fnName}(): unknown unit ${quote(String(unit))}. Allowed: ${Array.from(DATE_INTERVAL_UNITS).join(", ")}.`,
     )
   }
   const signedAmount = fnName === "dateSub" ? -amount : amount
@@ -573,7 +574,7 @@ export function extract(field: string, expr: ExpressionNode): ExpressionNode {
   const upper = field.toUpperCase()
   if (!EXTRACT_FIELDS.has(upper)) {
     throw new InvalidExpressionError(
-      `extract(): unknown field "${field}". Allowed: ${Array.from(EXTRACT_FIELDS).join(", ")}. ` +
+      `extract(): unknown field ${quote(field)}. Allowed: ${Array.from(EXTRACT_FIELDS).join(", ")}. ` +
         "Reach for sql.unsafe() if your dialect supports a field that isn't catalogued.",
     )
   }
@@ -596,7 +597,7 @@ export function dateTrunc(unit: string, expr: ExpressionNode): ExpressionNode {
   // that there's no `'` or `\\` that would break out of the literal.
   if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(unit)) {
     throw new InvalidExpressionError(
-      `dateTrunc(): unit must be a SQL identifier (letters/digits/underscores), got "${unit}".`,
+      `dateTrunc(): unit must be a SQL identifier (letters/digits/underscores), got ${quote(unit)}.`,
     )
   }
   const exprNode = expr
@@ -630,7 +631,7 @@ export function setval(seqName: string, value: number, isCalled?: boolean): Expr
   validateSequenceName(seqName)
   if (!Number.isFinite(value) || !Number.isInteger(value)) {
     throw new InvalidExpressionError(
-      `setval(): value must be a finite integer, got ${String(value)}.`,
+      `setval(): value must be a finite integer, got ${echo(value)}.`,
     )
   }
   const args: ExpressionNode[] = [rawLit(seqName), rawLit(value)]

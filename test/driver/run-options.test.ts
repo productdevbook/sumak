@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import type { DriverCallOptions, RunOptions } from "../../src/driver/types.ts"
 import { InvalidArgumentError } from "../../src/errors.ts"
+import { echo } from "../../src/utils/quote.ts"
 import { mockDriver } from "../helpers/driver.ts"
 import { usersDb } from "./recording-driver.ts"
 
@@ -127,7 +128,7 @@ describe("run options", () => {
       const error = await run(db, { timeoutMs: timeoutMs as number }).catch((e: unknown) => e)
       expect(error).toBeInstanceOf(InvalidArgumentError)
       expect((error as Error).message).toBe(
-        `timeoutMs must be an integer from 0 to 2147483647, got ${String(timeoutMs)}.`,
+        `timeoutMs must be an integer from 0 to 2147483647, got ${echo(timeoutMs)}.`,
       )
       expect(seen).toEqual([])
     }

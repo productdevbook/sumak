@@ -45,6 +45,10 @@ describe("errorText", () => {
     ["mysql", 1366, "unknown", "Incorrect integer value: 'SECRET' for column 'a' at row 1"],
     ["mssql", 2627, "unique", "Cannot insert duplicate key. The value is (SECRET)."],
     ["mssql", 1505, "unknown", "The duplicate key value is (SECRET)."],
+    ["mssql", 220, "unknown", "Arithmetic overflow error for data type tinyint, value = SECRET."],
+    ["mssql", 232, "unknown", "Arithmetic overflow error for type tinyint, value = SECRET."],
+    ["mysql", 1300, "unknown", "Invalid utf8mb4 character string: 'SECRET'"],
+    ["mysql", 1526, "unknown", "Table has no partition for value SECRET"],
     ["mssql", 245, "unknown", "Conversion failed when converting the value 'SECRET'"],
   ] as const)("leaves out a value of a row: %s %s", (dialect, code, kind, message) => {
     const text = errorText(step(failed(dialect, code, new Error(message), kind)))

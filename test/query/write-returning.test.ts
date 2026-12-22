@@ -237,9 +237,9 @@ describe("RETURNING / OUTPUT over several tables", () => {
           'MERGE INTO "users" USING "staging" AS "s" ON ("s"."email" = "users"."email") WHEN MATCHED THEN UPDATE SET "name" = $1 RETURNING "users"."id" AS "id", "s"."name" AS "who", ("users"."age" + $2) AS "next"',
           ["x", 1],
         ],
-        mysql: { throws: "MERGE INTO (use INSERT ... ON DUPLICATE KEY UPDATE on MySQL) is not su" },
+        mysql: { throws: "MERGE is not supported in mysql" },
         sqlite: {
-          throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
+          throws: "MERGE is not supported in sqlite",
         },
         mssql: [
           "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN UPDATE SET [name] = @p0 OUTPUT INSERTED.[id] AS [id], [s].[name] AS [who], (INSERTED.[age] + @p1) AS [next];",
@@ -262,9 +262,9 @@ describe("RETURNING / OUTPUT over several tables", () => {
         pg: [
           'MERGE INTO "users" USING "staging" AS "s" ON ("s"."email" = "users"."email") WHEN MATCHED THEN DELETE RETURNING "id"',
         ],
-        mysql: { throws: "MERGE INTO (use INSERT ... ON DUPLICATE KEY UPDATE on MySQL) is not su" },
+        mysql: { throws: "MERGE is not supported in mysql" },
         sqlite: {
-          throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
+          throws: "MERGE is not supported in sqlite",
         },
         mssql: [
           "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE OUTPUT INSERTED.[id];",
@@ -286,9 +286,9 @@ describe("RETURNING / OUTPUT over several tables", () => {
         pg: [
           'MERGE INTO "users" USING "staging" AS "s" ON ("s"."email" = "users"."email") WHEN MATCHED THEN DELETE RETURNING "users".*',
         ],
-        mysql: { throws: "MERGE INTO (use INSERT ... ON DUPLICATE KEY UPDATE on MySQL) is not su" },
+        mysql: { throws: "MERGE is not supported in mysql" },
         sqlite: {
-          throws: "MERGE INTO (use INSERT ... ON CONFLICT DO UPDATE on SQLite) is not sup",
+          throws: "MERGE is not supported in sqlite",
         },
         mssql: [
           "MERGE INTO [users] USING [staging] AS [s] ON ([s].[email] = [users].[email]) WHEN MATCHED THEN DELETE OUTPUT INSERTED.*;",

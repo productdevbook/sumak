@@ -89,7 +89,7 @@ export const FEATURES = {
     label: "IS DISTINCT FROM",
     dialects: ["pg", "sqlite"],
     since: { pg: "15", sqlite: "3.39" },
-    hint: "Write `(a = b OR (a IS NULL AND b IS NULL))`.",
+    hint: "Write `(a = b OR (a IS NULL AND b IS NULL))` for IS NOT DISTINCT FROM.",
   },
   ILIKE: {
     label: "ILIKE",
@@ -189,7 +189,7 @@ export const FEATURES = {
     label: "INSERT OR IGNORE / OR REPLACE",
     dialects: ["sqlite"],
     since: { sqlite: "3.45" },
-    hint: "Use `onConflict(...).doNothing()`.",
+    hint: "Use `onConflict(...)`, then `.doNothing()` for IGNORE or `.doUpdate()` for REPLACE.",
   },
   /**
    * `OVERRIDING { SYSTEM | USER } VALUE` on INSERT — SQL:2003 clause
@@ -941,7 +941,7 @@ export const FEATURES = {
     label: "CREATE OR REPLACE VIEW",
     dialects: ["pg", "mysql"],
     since: { pg: "15", mysql: "8.4", mariadb: "10.11" },
-    hint: "Drop the view, then create it.",
+    hint: "Use `.orAlter()` on SQL Server, or drop the view, then create it.",
   },
   MATERIALIZED_VIEW: {
     label: "MATERIALIZED VIEW",
@@ -1069,7 +1069,7 @@ export const FEATURES = {
    * `CREATE SEQUENCE` / `DROP SEQUENCE` — first-class sequence objects.
    * PG and MSSQL both ship a standard-compliant grammar (PG's superset
    * is broader: `OWNED BY`, `IF NOT EXISTS`, `CACHE` with explicit `NO
-   * CACHE`). MySQL and SQLite have no sequence object at all — they
+   * CACHE`), and so does MariaDB. MySQL and SQLite have no sequence object at all — they
    * only support inline `AUTO_INCREMENT` / `AUTOINCREMENT` on a column.
    * The DDL printer refuses on the unsupported dialects rather than
    * emit a statement the engine will reject.
@@ -1077,7 +1077,7 @@ export const FEATURES = {
   SEQUENCES: {
     label: "CREATE SEQUENCE / DROP SEQUENCE",
     dialects: ["pg", "mssql"],
-    since: { pg: "15", mssql: "2019" },
+    since: { pg: "15", mariadb: "10.3", mssql: "2019" },
     hint: "Use an identity column.",
   },
   PAD_FNS: {
@@ -1140,7 +1140,7 @@ export const FEATURES = {
     label: "TRUNCATE multi-table / ONLY / RESTART IDENTITY / CASCADE",
     dialects: ["pg"],
     since: { pg: "15" },
-    hint: "Truncate one table at a time.",
+    hint: "Truncate each table on its own, without the options.",
   },
   /**
    * `VACUUM` — reclaim row storage left over by dead tuples (and,
@@ -1539,25 +1539,54 @@ function joinEngines(engines: readonly string[]): string {
   return `${engines.slice(0, -1).join(", ")} or ${engines[engines.length - 1]}`
 }
 
-/** The error for a feature the dialect does not have: it names the version or the engines that do. */
+/**
+ * The error for a feature the dialect does not have: it names the version or the engines that do.
+ * `form` names what the statement wrote, when the label stands for several forms.
+ */
 export function unsupportedFeature(
   dialect: DialectLike,
   feature: FeatureKey,
+  form: string = FEATURES[feature].label,
 ): UnsupportedDialectFeatureError {
   const { engine, version } = resolve(dialect)
   const def = FEATURES[feature]
   const since = sinceOf(feature, engine)
   const alternatives = (Object.keys(def.since) as Engine[]).filter((e) => e !== engine)
   if (since !== undefined) {
-    return new UnsupportedDialectFeatureError(engine, def.label, {
-      message: `${def.label} needs ${ENGINE_NAMES[engine]} ${since} or later; this dialect is ${version.raw}. ${def.hint}`,
+    return new UnsupportedDialectFeatureError(engine, form, {
+      message: `${form} needs ${ENGINE_NAMES[engine]} ${since} or later; this dialect is ${version.raw}. ${def.hint}`,
       alternatives,
       since,
     })
   }
   const run = alternatives.length > 0 ? ` Run on ${joinEngines(alternatives)}.` : ""
-  return new UnsupportedDialectFeatureError(engine, def.label, {
-    message: `${def.label} is not supported in ${engine} ${version.raw}. ${def.hint}${run}`,
+  return new UnsupportedDialectFeatureError(engine, form, {
+    message: `${form} is not supported in ${engine} ${version.raw}. ${def.hint}${run}`,
+    alternatives,
+  })
+}
+
+const MYSQL_FAMILY = ["mysql", "mariadb"] as const satisfies readonly Engine[]
+
+/** The engines of dialect names: `mysql` stands for MySQL and MariaDB. */
+export function enginesOf(names: readonly string[]): readonly Engine[] {
+  return names.flatMap((name) => (name === "mysql" ? MYSQL_FAMILY : [name as Engine]))
+}
+
+/**
+ * The error for a form no entry of {@link FEATURES} stands for: a combination of clauses, or an
+ * option sumak cannot print here. `runsOn` holds the engines sumak does print it for.
+ */
+export function unsupportedForm(
+  dialect: DialectLike | Engine,
+  form: string,
+  runsOn: readonly Engine[] = [],
+): UnsupportedDialectFeatureError {
+  const engine = typeof dialect === "string" ? dialect : dialect.engine
+  const alternatives = runsOn.filter((e) => e !== engine)
+  const run = alternatives.length > 0 ? `. Run on ${joinEngines(alternatives)}.` : ""
+  return new UnsupportedDialectFeatureError(engine, form, {
+    message: `${form} is not supported in ${engine}${run}`,
     alternatives,
   })
 }

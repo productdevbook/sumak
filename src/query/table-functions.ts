@@ -4,6 +4,7 @@ import type { ExpressionNode, JsonElementType, TableFunctionNode } from "../ast/
 import { InvalidArgumentError } from "../errors.ts"
 import { Bound } from "../utils/bind.ts"
 import { isInt32 } from "../utils/integer.ts"
+import { echo } from "../utils/quote.ts"
 import { DerivedTable } from "./derived-table.ts"
 import { Aliased, Expression, isExpressionValue } from "./expression.ts"
 import type { ExpressionLike } from "./expression.ts"
@@ -131,9 +132,7 @@ type NumberArg = number | ExpressionLike<number | null>
 function bound(value: NumberArg, name: string): ExpressionNode {
   if (isExpressionValue(value)) return value.node
   if (!Number.isSafeInteger(value)) {
-    throw new InvalidArgumentError(
-      `generateSeries() ${name} is a whole number, got ${String(value)}`,
-    )
+    throw new InvalidArgumentError(`generateSeries() ${name} is a whole number, got ${echo(value)}`)
   }
   return Object.freeze(rawParam(0, value))
 }

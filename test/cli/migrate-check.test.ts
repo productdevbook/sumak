@@ -97,7 +97,7 @@ export default {
   it("takes only live after --against", async () => {
     const error = await rejection(h.run(h.config("pg", posts()), "check", { against: "prod" }))
     expect(error).toBeInstanceOf(CliError)
-    expect(error.message).toBe("--against takes live, not prod")
+    expect(error.message).toBe('--against takes live, not "prod"')
   })
 })
 

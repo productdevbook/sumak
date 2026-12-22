@@ -1,4 +1,5 @@
 import type { SQLDialect } from "../types.ts"
+import { quote } from "../utils/quote.ts"
 import { MigrationChecksumError, MigrationFileError } from "./file-errors.ts"
 import { normalizeText, parseMigrationSql, REPLACES } from "./split-sql.ts"
 import type { ParsedSql } from "./split-sql.ts"
@@ -110,7 +111,7 @@ export async function sumErrors(
     const [, name, checksum] = SUM_LINE.exec(line) ?? []
     if (name === undefined || checksum === undefined) {
       throw new MigrationFileError(
-        `cannot read the line "${line}"; run sumak migrate hash`,
+        `cannot read the line ${quote(line)}; run sumak migrate hash`,
         SUM_FILE,
       )
     }

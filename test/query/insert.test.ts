@@ -658,13 +658,13 @@ describe("INSERT SQL on every dialect", () => {
     expectWrite(
       (w) => w.insertInto("users").values({ name: "Ann", age: 30, tenant_id: 1 }).orIgnore(),
       {
-        pg: { throws: "INSERT OR IGNORE (SQLite-only — use .onConflict({ columns, do: ... }) " },
-        mysql: { throws: "INSERT OR IGNORE (SQLite-only syntax — use onDuplicateKeyUpdate, or ra" },
+        pg: { throws: "INSERT OR IGNORE is not supported in pg" },
+        mysql: { throws: "INSERT OR IGNORE is not supported in mysql" },
         sqlite: [
           'INSERT OR IGNORE INTO "users" ("name", "age", "tenant_id") VALUES (?, ?, ?)',
           ["Ann", 30, 1],
         ],
-        mssql: { throws: "INSERT OR IGNORE (SQLite-only syntax — use MERGE INTO for MSSQL upsert" },
+        mssql: { throws: "INSERT OR IGNORE is not supported in mssql" },
       },
     )
   })
@@ -673,13 +673,13 @@ describe("INSERT SQL on every dialect", () => {
     expectWrite(
       (w) => w.insertInto("users").values({ name: "Ann", age: 30, tenant_id: 1 }).orReplace(),
       {
-        pg: { throws: "INSERT OR REPLACE (SQLite-only — use .onConflict({ columns, do: ... })" },
-        mysql: { throws: "INSERT OR REPLACE (SQLite-only syntax — use onDuplicateKeyUpdate, or r" },
+        pg: { throws: "INSERT OR REPLACE is not supported in pg" },
+        mysql: { throws: "INSERT OR REPLACE is not supported in mysql" },
         sqlite: [
           'INSERT OR REPLACE INTO "users" ("name", "age", "tenant_id") VALUES (?, ?, ?)',
           ["Ann", 30, 1],
         ],
-        mssql: { throws: "INSERT OR REPLACE (SQLite-only syntax — use MERGE INTO for MSSQL upser" },
+        mssql: { throws: "INSERT OR REPLACE is not supported in mssql" },
       },
     )
   })
