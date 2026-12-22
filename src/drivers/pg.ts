@@ -15,6 +15,7 @@ import { InvalidConfigError, TransactionRolledBackError } from "../errors.ts"
 import { echo } from "../utils/quote.ts"
 import { once as oncePer } from "./init.ts"
 import { lend } from "./lend.ts"
+import { channelName } from "./listen.ts"
 import { writeCopy } from "./pg-copy.ts"
 import type { PgCopyFrom, PgCopyStream } from "./pg-copy.ts"
 import { NamedStatements } from "./pg-named.ts"
@@ -194,7 +195,8 @@ export interface PgPool extends PgQueryable {
  */
 export interface PgClient extends PgQueryable {
   release(err?: Error | boolean): void
-  on?(event: "error", listener: (error: Error) => void): unknown
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  on?(event: "error" | "end" | "notification", listener: (value: any) => void): unknown
   removeListener?(event: "error", listener: (error: Error) => void): unknown
 }
 
@@ -248,6 +250,9 @@ function assertCommitted(result: { command?: string }): void {
  * over a short-lived connection that does not count towards the pool's `max`; the pooled
  * connection is destroyed. A single client needs `cancelClient` for that.
  *
+ * `db.listen()` needs a pool: each listener takes a client out of it and closes that client at the
+ * end, so `max` has to leave room for them.
+ *
  * ```ts
  * import { Pool } from "pg"
  * import { sumak } from "sumak"
@@ -263,6 +268,7 @@ export function pgDriver(pool: PgPool | PgQueryable, options: PgDriverOptions = 
   const { cursor: Cursor, copyFrom } = options
   const names = namesOf(options)
   const setUp = oncePer(options.init?.bind(options), (client: PgQueryable) => client)
+  const pooled = "connect" in pool && typeof pool.connect === "function" && !("processID" in pool)
   const says = {
     name: "pgDriver",
     capabilities: {
@@ -275,6 +281,7 @@ export function pgDriver(pool: PgPool | PgQueryable, options: PgDriverOptions = 
       namedStatements: names !== undefined,
       settings: true,
       copy: copyFrom !== undefined,
+      ...(pooled ? { listen: true } : {}),
     },
   } satisfies Pick<Driver, "name" | "capabilities">
 
@@ -404,7 +411,7 @@ export function pgDriver(pool: PgPool | PgQueryable, options: PgDriverOptions = 
   const closing: Pick<Driver, "close"> =
     typeof pool.end === "function" ? { close: () => pool.end!() } : {}
 
-  if (!("connect" in pool) || typeof pool.connect !== "function" || "processID" in pool) {
+  if (!pooled) {
     return { ...bind(pool, lease()), ...closing }
   }
   const source = pool as PgPool
@@ -534,6 +541,23 @@ export function pgDriver(pool: PgPool | PgQueryable, options: PgDriverOptions = 
     },
     async pin<T>(fn: (conn: Driver) => Promise<T>, options: DriverPinOptions = {}): Promise<T> {
       return checkout(options.signal, (client, on) => fn(bind(client, on)))
+    },
+    async listen(channel, { signal, onMessage, onLost }) {
+      const { client, on, close } = await open(signal)
+      // Its next user would get the notifications of the channel.
+      on.discard()
+      client.on?.("notification", (message: { channel: string; payload?: string }) => {
+        if (message.channel === channel) onMessage(message.payload ?? "")
+      })
+      client.on?.("error", onLost)
+      client.on?.("end", () => onLost(new Error("Connection terminated unexpectedly")))
+      try {
+        await client.query(`LISTEN ${channelName(channel)}`)
+      } catch (error) {
+        await close()
+        throw error
+      }
+      return close
     },
   }
 }

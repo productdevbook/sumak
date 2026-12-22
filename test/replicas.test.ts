@@ -189,6 +189,7 @@ describe("a replica does not write", () => {
     "close",
     "executeCompiled",
     "executeCompiledNoRows",
+    "listen",
   ])("%s() throws at run time and names the instance to call", (name) => {
     const { db, replica } = recorded()
     const untyped = db.replica as unknown as Record<string, (...args: unknown[]) => unknown>

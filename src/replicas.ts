@@ -175,6 +175,7 @@ for (const name of [
   "executeCompiledNoRows",
   "insertInto",
   "insertMany",
+  "listen",
   "mergeInto",
   "raw",
   "restore",

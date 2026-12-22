@@ -256,6 +256,7 @@ export type {
   DriverCallOptions,
   DriverCapabilities,
   DriverErrorInfo,
+  DriverListenOptions,
   DriverPinOptions,
   DriverTransactionOptions,
   ExecuteResult,
@@ -274,6 +275,7 @@ export type {
   StreamOptions,
 } from "./driver/types.ts"
 export { AbortError, isAbortError, withSignal } from "./driver/types.ts"
+export type { ChannelListener, ChannelMessage } from "./driver/listen.ts"
 export type { OneOptions } from "./driver/execute.ts"
 export type { CopyResult } from "./query/copy-into.ts"
 export type { InsertManyOptions } from "./query/insert-many.ts"

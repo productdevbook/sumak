@@ -29,6 +29,7 @@ for (const engine of enginesOf("pg", "mysql", "mariadb") as BunSqlEngine[]) {
       namedStatements: false,
       settings: true,
       copy: pg,
+      ...(pg ? { listen: true } : {}),
     },
     connections: 2,
     async make() {

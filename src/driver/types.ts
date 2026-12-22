@@ -161,6 +161,39 @@ export interface DriverPinOptions {
   readonly signal?: AbortSignal
 }
 
+/**
+ * What sumak passes to {@link Driver.listen}.
+ *
+ * ```ts
+ * import type { Driver } from "sumak"
+ *
+ * declare const client: {
+ *   onNotification(channel: string, take: (payload: string) => void): void
+ *   onClose(take: (error: Error) => void): void
+ *   query(sql: string): Promise<unknown>
+ *   end(): Promise<void>
+ * }
+ *
+ * const listen: Driver["listen"] = async (channel, { onMessage, onLost }) => {
+ *   client.onNotification(channel, onMessage)
+ *   client.onClose(onLost)
+ *   await client.query(`LISTEN "${channel.replaceAll('"', '""')}"`)
+ *   return () => client.end()
+ * }
+ * ```
+ */
+export interface DriverListenOptions {
+  /** Fires when the caller gave up before the server had the `LISTEN`. */
+  readonly signal?: AbortSignal
+  /** Takes the payload of each notification of the channel, in the order they arrive. */
+  readonly onMessage: (payload: string) => void
+  /**
+   * Takes the client's error when the connection was lost. A client that reconnects by itself calls
+   * it too, because the messages sent meanwhile are gone.
+   */
+  readonly onLost: (error: unknown) => void
+}
+
 /** An isolation level of a transaction. */
 export type IsolationLevel = NonNullable<TransactionOptions["isolation"]>
 
@@ -215,6 +248,8 @@ export interface DriverCapabilities {
   readonly settings: boolean
   /** Whether {@link Driver.copy} is there. */
   readonly copy: boolean
+  /** Whether {@link Driver.listen} is there. Default: false */
+  readonly listen?: boolean
   /** The most parameters one statement may bind, when the client allows fewer than the database. */
   readonly maxParameters?: number
   /**
@@ -372,6 +407,14 @@ export interface Driver {
    * rows. Needed by `capabilities.copy`.
    */
   copy?(sql: string, chunks: AsyncIterable<string>, options?: DriverCallOptions): Promise<number>
+
+  /**
+   * Optional: sends `LISTEN` for `channel`, which the driver quotes, on a connection that stays
+   * open, and resolves once the server has it. The function it resolves with ends the subscription
+   * and frees the connection; sumak calls it once, also after `onLost`. Used by `db.listen()` and
+   * declared by `capabilities.listen`.
+   */
+  listen?(channel: string, options: DriverListenOptions): Promise<() => Promise<void>>
 
   /** Optional: reads the client's error, when its fields are not where sumak looks for them. */
   errorInfo?(error: unknown): DriverErrorInfo

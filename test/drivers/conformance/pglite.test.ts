@@ -17,6 +17,7 @@ const cases = driverContract({
     namedStatements: false,
     settings: true,
     copy: false,
+    listen: true,
   },
   async make() {
     return { driver: pgliteDriver(await sharedPglite()), dispose: async () => {} }

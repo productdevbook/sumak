@@ -105,6 +105,12 @@ export function assertStreams(
   }
 }
 
+export function assertListens(
+  driver: Driver,
+): asserts driver is Driver & Required<Pick<Driver, "listen">> {
+  if (!driver.capabilities.listen || !driver.listen) refuse(driver, "listen", "listen() is")
+}
+
 export function assertTimeouts(driver: Driver): void {
   if (driver.capabilities.cancel === "none") {
     refuse(driver, "timeoutMs", "statement timeouts are")

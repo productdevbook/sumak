@@ -2,6 +2,7 @@ import type { ASTNode, ExpressionNode } from "./ast/nodes.ts"
 import type { TclNode } from "./ast/tcl-nodes.ts"
 import type { CompiledQueryFn } from "./builder/compiled.ts"
 import { compiledFor } from "./builder/runners.ts"
+import { assertFeature } from "./dialect/features.ts"
 import type { Dialect } from "./dialect/types.ts"
 import { runDriverBatch, runSequence } from "./driver/batch.ts"
 import type { StatementCall } from "./driver/batch.ts"
@@ -17,6 +18,7 @@ import type { TransactionControl } from "./driver/controlled.ts"
 import { MissingDriverError, runExecute, runQuery } from "./driver/execute.ts"
 import type { RunContext, SumakExecutor } from "./driver/execute.ts"
 import { assertTimeout, isTimeout, startLimit } from "./driver/limit.ts"
+import { ChannelListener } from "./driver/listen.ts"
 import { ListenerGuard } from "./driver/listeners.ts"
 import { logListener } from "./driver/log.ts"
 import type { LogOption } from "./driver/log.ts"
@@ -703,6 +705,50 @@ export class Sumak<S extends AnySchema, D extends SQLDialect = SQLDialect>
     return runPinned(this.#open(), options.signal, this.runContext(), (s) =>
       fn(new Sumak<S, D>(this.#core, this.#driver, s)),
     )
+  }
+
+  /**
+   * Listens to a channel of PostgreSQL. Resolves once the server has the `LISTEN`: everything
+   * committed from then on is read, and nothing from before. Needs a driver whose
+   * `capabilities.listen` is true, and holds a connection of it until the listener is closed.
+   * `signal` ends it with `AbortError`, `db.close()` with `ConnectionClosedError`, and a lost
+   * connection with a `DbError` of kind `"connection"`; it is not opened again by itself.
+   *
+   * ```ts
+   * const stop = new AbortController()
+   * for await (const { payload } of await db.listen("posts_changed", { signal: stop.signal })) {
+   *   console.log(payload)
+   * }
+   * // LISTEN "posts_changed"
+   * ```
+   *
+   * A message is sent with `pg_notify`, and in a transaction at its COMMIT:
+   *
+   * ```ts
+   * await db.raw`SELECT pg_notify(${"posts_changed"}, ${"42"})`.many()
+   * // SELECT pg_notify($1, $2)
+   * // params: ["posts_changed", "42"]
+   * ```
+   */
+  listen(
+    this: Needs<D, "PUBSUB", "LISTEN">,
+    channel: string,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<ChannelListener>
+  async listen(
+    this: unknown,
+    channel: string,
+    options: { readonly signal?: AbortSignal } = {},
+  ): Promise<ChannelListener> {
+    const db = this as Sumak<S, D>
+    assertFeature(db.#core.given, "PUBSUB")
+    if (db.#scope) {
+      db.#scope.check()
+      throw new InvalidArgumentError(
+        "listen() needs a connection of its own; call it on the instance sumak() returned.",
+      )
+    }
+    return ChannelListener.open(db.#open(), channel, options.signal, db.runContext())
   }
 
   /**
