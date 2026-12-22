@@ -101,6 +101,24 @@ describe("bench/measure.ts", () => {
     }
     const compiled = report.profiles.find(({ name }) => name === "select-where-in-large")!
     expect(compiled.byTotal.some(({ at }) => /^src\/.+\.ts:\d+$/.test(at))).toBe(true)
+
+    expect(report.coldPhases!.map(({ name }) => name)).toEqual([
+      "reading and compiling the bundle",
+      "module evaluation of the library",
+      "the schema and the instance",
+      "the first query",
+    ])
+    for (const { name, ms } of report.coldPhases!) {
+      for (const contender of ["base", "head", "kysely", "drizzle"] as const) {
+        expect(ms[contender], `${name}, ${contender}`).toHaveLength(15)
+        for (const time of ms[contender]!) expect(time).toBeGreaterThanOrEqual(0)
+      }
+      expect(text).toContain(`| ${name} |`)
+    }
+    for (let i = 1; i <= 8; i++)
+      expect(existsSync(join(out, `cold-pg-bundled-${i}.cpuprofile`)), String(i)).toBe(true)
+    const lines = report.coldPhases!.flatMap(({ byTotal }) => byTotal.map(({ at }) => at))
+    expect(lines.some((at) => /^src\/.+\.ts:\d+$/.test(at))).toBe(true)
   }, 300_000)
 
   it("a base that cannot run the scenarios is left out and fails nothing", () => {

@@ -40,6 +40,12 @@ export interface CaseProfile extends ProfileSummary {
   readonly calls: number
 }
 
+export interface ColdPhase extends ProfileSummary {
+  readonly name: string
+  /** Milliseconds in each process, without the profiler. */
+  readonly ms: Partial<Record<Contender, readonly number[]>>
+}
+
 export interface Report {
   readonly node: string
   readonly cpu: string
@@ -53,6 +59,8 @@ export interface Report {
   readonly unsettled: readonly Unsettled[]
   readonly sizes: readonly SizeRow[]
   readonly profiles: readonly CaseProfile[]
+  /** The cold start of the bundled app of PostgreSQL. */
+  readonly coldPhases?: readonly ColdPhase[]
   readonly failures: readonly Failure[]
 }
 
@@ -259,6 +267,32 @@ function profileSection(profiles: readonly CaseProfile[]): string[] {
   ]
 }
 
+function coldSection(phases: readonly ColdPhase[]): string[] {
+  if (phases.length === 0) return []
+  const sum = (contender: Contender): number =>
+    phases.reduce((all, { ms }) => all + median(ms[contender]!), 0)
+  const cell = ({ ms }: ColdPhase, contender: Contender): string => {
+    const values = ms[contender]
+    if (values === undefined) return "—"
+    return `${median(values).toFixed(2)} (${Math.round((median(values) / sum(contender)) * 100)} %)`
+  }
+  return [
+    "### Where a cold start goes",
+    "The bundled app of PostgreSQL in a new process, in four phases: the median milliseconds without a profiler, and the share of the start. V8 compiles most functions at their first call, so that time is in the phase that calls them.",
+    table(
+      ["phase", ...CONTENDERS.map((name) => (name === "head" ? "sumak (head)" : LIBRARY[name]))],
+      phases.map((phase) => [phase.name, ...CONTENDERS.map((name) => cell(phase, name))]),
+    ),
+    "The functions of sumak (head) in each phase, from profiles of the same bundle with its names kept. The shares are of the phase. The files `cold-pg-bundled-*.cpuprofile` are in the artifact.",
+    ...phases.flatMap(({ name, samples, bySelf, byTotal }) => [
+      `<details><summary>${name}: ${samples.toLocaleString("en-US")} samples</summary>`,
+      functionTable("self", bySelf),
+      functionTable("total", byTotal),
+      "</details>",
+    ]),
+  ]
+}
+
 /** What got faster to the end of the warm-up in at least half of the rounds. */
 function unsettledLine({ rounds, unsettled, warmMs }: Report): string[] {
   const often = unsettled.filter((case_) => case_.rounds * 2 >= rounds)
@@ -303,7 +337,7 @@ function headline(rows: readonly Row[]): string[] {
 }
 
 export function markdown(report: Report): string {
-  const { versions, rows, sizes, profiles, failures } = report
+  const { versions, rows, sizes, profiles, coldPhases = [], failures } = report
   const group = (name: Row["group"]) =>
     groupSection(
       name,
@@ -335,6 +369,7 @@ export function markdown(report: Report): string {
     ...group("run"),
     ...group("first"),
     ...group("cold"),
+    ...coldSection(coldPhases),
     ...sizeSection(sizes),
     ...profileSection(profiles),
   ]

@@ -22,11 +22,20 @@ import type { Dialect } from "./src/apps.ts"
 import type { Library } from "./src/cases.ts"
 import type { ColdOutput } from "./src/cold.ts"
 import type { FirstOptions, FirstOutput } from "./src/first.ts"
-import { locator, summarize } from "./src/profile.ts"
-import type { CpuProfile } from "./src/profile.ts"
+import type { PhasesOutput } from "./src/phases.ts"
+import { locator, summarize, summarizePhases } from "./src/profile.ts"
+import type { CpuProfile, PhasedRun, TimedProfile } from "./src/profile.ts"
 import type { ProfiledOptions, ProfiledOutput } from "./src/profiled.ts"
 import { CONTENDERS, failed, markdown } from "./src/report.ts"
-import type { CaseProfile, Contender, Failure, Report, Row, SizeRow } from "./src/report.ts"
+import type {
+  CaseProfile,
+  ColdPhase,
+  Contender,
+  Failure,
+  Report,
+  Row,
+  SizeRow,
+} from "./src/report.ts"
 import { MOST_WINDOWS, LEAST_WINDOWS } from "./src/timing.ts"
 import type { WorkerOptions, WorkerOutput } from "./src/worker.ts"
 
@@ -108,6 +117,17 @@ const PROFILED = [
   "prepared-select-where-eq",
   "run-1",
 ]
+/** What is between two marks of a marked app. */
+const PHASES = [
+  "reading and compiling the bundle",
+  "module evaluation of the library",
+  "the schema and the instance",
+  "the first query",
+]
+/** New processes of each library that time the phases. */
+const PHASE_ROUNDS = 15
+/** New processes that are profiled: one has too few samples to name a function by. */
+const PHASE_PROFILES = 8
 /** Microseconds between two samples of a profile. */
 const SAMPLING_INTERVAL = 200
 const hook = pathToFileURL(join(root, "bench", "src", "use-dist.ts")).href
@@ -323,6 +343,76 @@ function profileCases(dir: string): CaseProfile[] {
   return profiles
 }
 
+async function profileColdStart(dir: string): Promise<ColdPhase[]> {
+  const bundle = async (contender: Contender, names: boolean): Promise<string> => {
+    const entry = join(work, `${contender}-phases.mjs`)
+    const outfile = join(work, `${contender}-phases${names ? ".names" : ""}.bundle.mjs`)
+    writeFileSync(entry, appSource(LIBRARY[contender], "pg", sumakOf(contender), true))
+    await build({
+      entryPoints: [entry],
+      bundle: true,
+      format: "esm",
+      platform: "node",
+      minifyWhitespace: true,
+      minifySyntax: true,
+      minifyIdentifiers: !names,
+      sourcemap: names ? "external" : false,
+      banner: { js: "globalThis.coldMark();" },
+      external: CLIENTS,
+      outfile,
+      logLevel: "silent",
+    })
+    return pathToFileURL(outfile).href
+  }
+  const start = (contender: Contender, app: string, ...more: string[]): readonly number[] => {
+    const { marks, query } = JSON.parse(
+      node([script("phases.ts"), app, ...more], sumakOf(contender)),
+    ) as PhasesOutput
+    if (!isAppQuery(query)) throw new Error(`the app printed ${JSON.stringify(query)}`)
+    if (marks.length !== PHASES.length + 1) throw new Error(`the app made ${marks.length} marks`)
+    return marks
+  }
+
+  const ms = PHASES.map((): Partial<Record<Contender, number[]>> => ({}))
+  const apps = new Map<Contender, string>()
+  for (const contender of contenders) {
+    try {
+      apps.set(contender, await bundle(contender, false))
+    } catch (error) {
+      fail(contender, "phases of cold-pg-bundled", (error as Error).message)
+    }
+  }
+  for (let round = 0; round < PHASE_ROUNDS; round++) {
+    for (const contender of turn(round)) {
+      const app = apps.get(contender)
+      if (app === undefined) continue
+      try {
+        const marks = start(contender, app)
+        for (const [i, times] of ms.entries())
+          (times[contender] ??= []).push((marks[i + 1]! - marks[i]!) / 1000)
+      } catch (error) {
+        apps.delete(contender)
+        for (const times of ms) delete times[contender]
+        fail(contender, "phases of cold-pg-bundled", (error as Error).message)
+      }
+    }
+  }
+  try {
+    const app = await bundle("head", true)
+    const runs = Array.from({ length: PHASE_PROFILES }, (_, i): PhasedRun => {
+      const file = join(dir, `cold-pg-bundled-${i + 1}.cpuprofile`)
+      const marks = start("head", app, file)
+      return { marks, profile: JSON.parse(readFileSync(file, "utf8")) as TimedProfile }
+    })
+    const summaries = summarizePhases(runs, locator(realpathSync(headRoot)))
+    console.error("profile of cold-pg-bundled")
+    return PHASES.map((name, i) => ({ name, ms: ms[i]!, ...summaries[i]! }))
+  } catch (error) {
+    fail("head", "profile of cold-pg-bundled", (error as Error).message)
+    return []
+  }
+}
+
 const commit = (dir: string): string =>
   spawnSync("git", ["-C", dir, "rev-parse", "--short", "HEAD"], { encoding: "utf8" }).stdout.trim()
 
@@ -373,6 +463,7 @@ try {
     unsettled,
     sizes,
     profiles: options.profile ? profileCases(out ?? work) : [],
+    coldPhases: options.profile ? await profileColdStart(out ?? work) : [],
     failures,
   }
 } finally {

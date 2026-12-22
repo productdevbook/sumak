@@ -24,6 +24,17 @@ export interface CpuProfile {
   readonly timeDeltas: readonly number[]
 }
 
+/** A profile with the clock of `process.hrtime()`, in microseconds. */
+export interface TimedProfile extends CpuProfile {
+  readonly startTime: number
+}
+
+export interface PhasedRun {
+  readonly profile: TimedProfile
+  /** When the first phase began and when each phase ended, on the clock of the profile. */
+  readonly marks: readonly number[]
+}
+
 export interface ProfiledFunction {
   readonly name: string
   /** `file:line`; empty for what is no function, such as the garbage collector. */
@@ -45,22 +56,24 @@ export const isMeasured = ({ functionName, url }: CallFrame): boolean =>
   (functionName === "measureQuery" || functionName === "measureRows") &&
   url.endsWith("/bench/src/profiled.ts")
 
-/** The functions with the most time between the first and the last sample in the measured loop. */
-export function summarize(
-  { nodes, samples, timeDeltas }: CpuProfile,
-  locate: (frame: CallFrame) => string,
-  top = 25,
-): ProfileSummary {
+const keyOf = ({ functionName, url, lineNumber, columnNumber }: CallFrame): string =>
+  `${url}:${lineNumber}:${columnNumber}:${functionName}`
+
+interface Stack {
+  /** The function of a node first, then its callers up to the measured loop, each of them once. */
+  readonly keys: readonly string[]
+  readonly measured: boolean
+}
+
+function stackReader(
+  { nodes }: CpuProfile,
+  frames: Map<string, CallFrame>,
+): (leaf: number) => Stack {
   const byId = new Map(nodes.map((node) => [node.id, node]))
   const parents = new Map<number, number>()
   for (const { id, children } of nodes) for (const child of children ?? []) parents.set(child, id)
-
-  const keyOf = ({ functionName, url, lineNumber, columnNumber }: CallFrame): string =>
-    `${url}:${lineNumber}:${columnNumber}:${functionName}`
-  const frames = new Map<string, CallFrame>()
-  /** The function of a node first, then its callers up to the measured loop, each of them once. */
-  const stacks = new Map<number, { readonly keys: readonly string[]; readonly measured: boolean }>()
-  const stackOf = (leaf: number) => {
+  const stacks = new Map<number, Stack>()
+  return (leaf) => {
     const known = stacks.get(leaf)
     if (known !== undefined) return known
     const keys = new Set<string>()
@@ -80,24 +93,28 @@ export function summarize(
     stacks.set(leaf, stack)
     return stack
   }
+}
 
-  const first = samples.findIndex((id) => stackOf(id).measured)
-  if (first === -1) throw new Error("the profile has no sample of the measured loop")
-  const last = samples.findLastIndex((id) => stackOf(id).measured)
-  const self = new Map<string, number>()
-  const total = new Map<string, number>()
-  let all = 0
-  for (let i = first; i <= last; i++) {
-    const time = Math.max(0, timeDeltas[i + 1] ?? 0)
-    all += time
-    const { keys } = stackOf(samples[i]!)
+/** The time in each function, by the key of its frame. */
+class Tally {
+  readonly #self = new Map<string, number>()
+  readonly #total = new Map<string, number>()
+  #all = 0
+
+  add(keys: readonly string[], time: number): void {
+    this.#all += time
     const [leaf] = keys
-    if (leaf !== undefined) self.set(leaf, (self.get(leaf) ?? 0) + time)
-    for (const key of keys) total.set(key, (total.get(key) ?? 0) + time)
+    if (leaf !== undefined) this.#self.set(leaf, (this.#self.get(leaf) ?? 0) + time)
+    for (const key of keys) this.#total.set(key, (this.#total.get(key) ?? 0) + time)
   }
 
-  const most = (times: ReadonlyMap<string, number>): ProfiledFunction[] =>
-    [...times]
+  most(
+    by: "self" | "total",
+    frames: ReadonlyMap<string, CallFrame>,
+    locate: (frame: CallFrame) => string,
+    top: number,
+  ): ProfiledFunction[] {
+    return [...(by === "self" ? this.#self : this.#total)]
       .toSorted(([, a], [, b]) => b - a)
       .slice(0, top)
       .map(([key]) => {
@@ -105,11 +122,64 @@ export function summarize(
         return {
           name: frame.functionName || "(anonymous)",
           at: locate(frame),
-          self: (self.get(key) ?? 0) / (all || 1),
-          total: (total.get(key) ?? 0) / (all || 1),
+          self: (this.#self.get(key) ?? 0) / (this.#all || 1),
+          total: (this.#total.get(key) ?? 0) / (this.#all || 1),
         }
       })
-  return { samples: last - first + 1, bySelf: most(self), byTotal: most(total) }
+  }
+}
+
+/** The functions with the most time between the first and the last sample in the measured loop. */
+export function summarize(
+  profile: CpuProfile,
+  locate: (frame: CallFrame) => string,
+  top = 25,
+): ProfileSummary {
+  const { samples, timeDeltas } = profile
+  const frames = new Map<string, CallFrame>()
+  const stackOf = stackReader(profile, frames)
+  const first = samples.findIndex((id) => stackOf(id).measured)
+  if (first === -1) throw new Error("the profile has no sample of the measured loop")
+  const last = samples.findLastIndex((id) => stackOf(id).measured)
+  const tally = new Tally()
+  for (let i = first; i <= last; i++)
+    tally.add(stackOf(samples[i]!).keys, Math.max(0, timeDeltas[i + 1] ?? 0))
+  return {
+    samples: last - first + 1,
+    bySelf: tally.most("self", frames, locate, top),
+    byTotal: tally.most("total", frames, locate, top),
+  }
+}
+
+/** The functions with the most time in each phase, over several runs of the same program. */
+export function summarizePhases(
+  runs: readonly PhasedRun[],
+  locate: (frame: CallFrame) => string,
+  top = 25,
+): ProfileSummary[] {
+  const frames = new Map<string, CallFrame>()
+  const phases: { samples: number; readonly tally: Tally }[] = []
+  for (const { profile, marks } of runs) {
+    const stackOf = stackReader(profile, frames)
+    for (const phase of marks.slice(1).keys()) phases[phase] ??= { samples: 0, tally: new Tally() }
+    let now = profile.startTime
+    let inside = 0
+    for (const [i, id] of profile.samples.entries()) {
+      now += profile.timeDeltas[i]!
+      const phase = marks.findIndex((mark) => mark > now) - 1
+      if (phase < 0) continue
+      inside++
+      const { tally } = phases[phase]!
+      phases[phase]!.samples++
+      tally.add(stackOf(id).keys, Math.max(0, profile.timeDeltas[i + 1] ?? 0))
+    }
+    if (inside === 0) throw new Error("the profile has no sample between the marks")
+  }
+  return phases.map(({ samples, tally }) => ({
+    samples,
+    bySelf: tally.most("self", frames, locate, top),
+    byTotal: tally.most("total", frames, locate, top),
+  }))
 }
 
 /** `file:line` from `root` on, in the source of a built file when its source map is next to it. */

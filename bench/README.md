@@ -47,6 +47,8 @@ node bench/measure.ts --rounds 0 --profile # only the profiles
 
 `--profile` runs seven scenarios of the head once more, each warmed up and in its own process, under `node --cpu-prof`. The report then lists for each the 25 functions with the most time of their own and the 25 with the most time together with what they call, with file and line in `src/` and the share of the time. The warm-up is not in it, the garbage collector is. CI does this in every run. `--profile-ms` (2000) is how long each is recorded.
 
+It also takes the cold start of the bundled PostgreSQL app apart: reading and compiling the file, evaluating the library, making the schema and the instance, and the first query. The times come from 15 new processes of each library without a profiler; the functions come from 8 profiled starts of sumak, `cold-pg-bundled-*.cpuprofile`, whose bundle keeps its names.
+
 ## What it measures
 
 **Building and printing a statement**: 48 scenarios, in the [table below](#the-48-statements). Every call builds the query again, and the structure of a statement is the same in every call. sumak keeps the text of a structure it has compiled twice, unless the key does not cover it: from the third call on it writes the key of the statement, finds the text and converts the values. kysely and drizzle print in every call. This is what a server does that sends the same statements with other values all day.

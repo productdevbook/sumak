@@ -266,6 +266,25 @@ describe("markdown", () => {
     expect(markdown(report())).not.toContain("spends its time")
   })
 
+  it("splits the cold start in its phases: the median, its share and the functions", () => {
+    const load = { name: "(anonymous)", at: "src/errors.ts:1", self: 0.5, total: 0.75 }
+    const phase = { samples: 1200, bySelf: [load], byTotal: [load] }
+    const text = markdown(
+      report({
+        coldPhases: [
+          { name: "reading", ms: { head: [6, 6, 60], kysely: [1] }, ...phase },
+          { name: "the first query", ms: { head: [2, 2, 2], kysely: [3] }, ...phase },
+        ],
+      }),
+    )
+    expect(text).toContain("### Where a cold start goes")
+    expect(text).toContain("| reading | — | 6.00 (75 %) | 1.00 (25 %) | — |")
+    expect(text).toContain("| the first query | — | 2.00 (25 %) | 3.00 (75 %) | — |")
+    expect(text).toContain("<details><summary>reading: 1,200 samples</summary>")
+    expect(text).toContain("| `(anonymous)` | `src/errors.ts:1` | 50.0 % | 75.0 % |")
+    expect(markdown(report())).not.toContain("Where a cold start goes")
+  })
+
   it("lists what threw, on one line that cannot leave its code span", () => {
     const text = markdown(
       report({ failures: [{ contender: "base", name: "run-1", message: "no `many`\n  at x" }] }),
