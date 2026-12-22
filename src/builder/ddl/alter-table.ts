@@ -3,6 +3,7 @@ import type {
   AlterTableAction,
   AlterTableNode,
   ColumnDefinitionNode,
+  Deferrable,
   ForeignKeyAction,
   ForeignKeyConstraintNode,
   PrimaryKeyConstraintNode,
@@ -73,11 +74,16 @@ export class AlterTableBuilder {
     return this.withAction({ kind: "add_constraint", constraint })
   }
 
-  addUniqueConstraint(name: string | undefined, columns: string[]): AlterTableBuilder {
+  addUniqueConstraint(
+    name: string | undefined,
+    columns: string[],
+    opts?: { deferrable?: Deferrable },
+  ): AlterTableBuilder {
     const constraint: UniqueConstraintNode = {
       type: "unique_constraint",
       name,
       columns,
+      ...(opts?.deferrable === undefined ? {} : { deferrable: opts.deferrable }),
     }
     return this.withAction({ kind: "add_constraint", constraint })
   }
@@ -118,6 +124,24 @@ export class AlterTableBuilder {
    */
   validateConstraint(name: string): AlterTableBuilder {
     return this.withAction({ kind: "validate_constraint", name })
+  }
+
+  /**
+   * PostgreSQL `ALTER CONSTRAINT`: changes when a foreign key is checked, without reading a row.
+   * `false` is `NOT DEFERRABLE`.
+   *
+   * ```ts
+   * import { ddl } from "sumak/ddl"
+   *
+   * ddl(db)
+   *   .alterTable("nodes")
+   *   .alterConstraint("nodes_parent_id_fkey", { deferrable: { initiallyDeferred: true } })
+   *   .build()
+   * // ALTER TABLE "nodes" ALTER CONSTRAINT "nodes_parent_id_fkey" DEFERRABLE INITIALLY DEFERRED
+   * ```
+   */
+  alterConstraint(name: string, set: { readonly deferrable: Deferrable }): AlterTableBuilder {
+    return this.withAction({ kind: "alter_constraint", name, deferrable: set.deferrable })
   }
 
   /**
@@ -179,6 +203,11 @@ export class ForeignKeyConstraintBuilder {
       ...this.node,
       references: { ...this.node.references, onUpdate: action },
     })
+  }
+
+  /** `DEFERRABLE`, on PostgreSQL and SQLite; `initiallyDeferred` checks the key at commit. */
+  deferrable(options: { readonly initiallyDeferred?: boolean } = {}): ForeignKeyConstraintBuilder {
+    return new ForeignKeyConstraintBuilder({ ...this.node, deferrable: options })
   }
 
   build(): ForeignKeyConstraintNode {

@@ -230,6 +230,11 @@ jobs:
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/column-change-mysql.test.ts
           test/integration/dockerized/column-change-mssql.test.ts
+      - name: 🧪 Column properties on MySQL and SQL Server
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/collation-live.test.ts
+          test/integration/dockerized/on-update-now-live.test.ts
       - name: 🧪 Pages on MySQL and SQL Server
         env:
           LIVE_PAGE_MYSQL_PORT: "3307"
@@ -414,6 +419,13 @@ jobs:
         run: >-
           bunx vitest run --testTimeout 60000 --hookTimeout 60000
           test/integration/dockerized/column-change-mysql.test.ts
+      - name: 🧪 Column properties on MariaDB ${{ matrix.mariadb }}
+        env:
+          LIVE_ENGINES: mariadb
+        run: >-
+          bunx vitest run --testTimeout 60000 --hookTimeout 60000
+          test/integration/dockerized/collation-live.test.ts
+          test/integration/dockerized/on-update-now-live.test.ts
       - name: 🧪 Pages on MariaDB ${{ matrix.mariadb }}
         env:
           LIVE_PAGE_MYSQL_PORT: "3308"
@@ -484,10 +496,12 @@ jobs:
           bunx vitest run
           test/integration/app-defaults-sqlite.test.ts
           test/integration/codec-roundtrip.test.ts
+          test/integration/collation-sqlite.test.ts
           test/integration/computed-values-sqlite.test.ts
           test/integration/copy-into.test.ts
           test/integration/data-checks-sqlite.test.ts
           test/integration/debug-sql-sqlite.test.ts
+          test/integration/deferrable-sqlite.test.ts
           test/integration/from-sources-sqlite.test.ts
           test/integration/function-live.test.ts
           test/integration/insert-id-sqlite.test.ts

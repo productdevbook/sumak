@@ -21,7 +21,8 @@ export interface PlanChange {
 export const keyOf = (ref: TableRefNode): string => joinTableKey(ref.schema, ref.name)
 
 /**
- * The changes of a plan to the tables that exist. Left out are the tables it creates or drops, and
+ * The changes of a plan to the tables that exist, and to the indexes of the materialized views that
+ * do. Left out are the tables and views it creates or drops, and
  * the keys and computed columns MySQL and SQL Server only take off and put back. A SQLite rebuild
  * counts as the changes it stands for.
  */
@@ -32,6 +33,7 @@ export function planChanges(nodes: readonly DDLNode[], dialect: SQLDialect): Pla
   for (const n of nodes) {
     if (n.type === "create_table" && n.rebuildOf === undefined) created.add(keyOf(n.table))
     if (n.type === "create_table" && n.rebuildOf !== undefined) rebuilt.add(n.rebuildOf)
+    if (n.type === "create_view" && n.materialized) created.add(joinTableKey(n.schema, n.name))
     if (n.type === "drop_table" && n.rebuild !== true) dropped.add(keyOf(n.table))
   }
   const lifts = dialect === "mysql" || dialect === "mssql"

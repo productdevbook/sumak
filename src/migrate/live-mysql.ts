@@ -40,6 +40,7 @@ interface ShowColumn {
   Type: unknown
   Null: unknown
   Extra: unknown
+  Collation?: unknown
 }
 
 interface ShowIndex {
@@ -89,11 +90,18 @@ function defaultOf(line: string): string | undefined {
   return undefined
 }
 
+const ON_UPDATE_NOW = /\bon update current_timestamp(?:\(\d*\))?/i
+
 const COLUMN_LINE = /^`((?:[^`]|``)*)` /
 
-function liveColumn(r: ShowColumn, defaults: ReadonlyMap<string, string>): LiveColumn {
+function liveColumn(
+  r: ShowColumn,
+  defaults: ReadonlyMap<string, string>,
+  tableCollation: string,
+): LiveColumn {
   const extra = text(r.Extra)
     .replace(/DEFAULT_GENERATED/gi, "")
+    .replace(ON_UPDATE_NOW, "")
     .replace(/^NULL$/, "")
     .trim()
   const dflt = defaults.get(text(r.Field))
@@ -102,6 +110,9 @@ function liveColumn(r: ShowColumn, defaults: ReadonlyMap<string, string>): LiveC
     type: [text(r.Type), extra].filter(Boolean).join(" "),
     notNull: text(r.Null).toUpperCase() === "NO",
     ...(dflt === undefined ? {} : { default: dflt }),
+    ...(text(r.Collation) === "" ? {} : { collation: text(r.Collation) }),
+    ...(ON_UPDATE_NOW.test(text(r.Extra)) ? { onUpdateNow: true } : {}),
+    ...(tableCollation === "" ? {} : { defaultCollation: tableCollation }),
   }
 }
 
@@ -166,10 +177,10 @@ async function readTable(
   ref: string,
   name: string,
   indexNames: ReadonlySet<string>,
-  rename: NewName = asIs,
+  { rename = asIs, collation = "" }: { rename?: NewName; collation?: string } = {},
 ): Promise<LiveTable> {
   const [columnRows, indexRows, createRows] = await Promise.all([
-    driver.query(`SHOW COLUMNS FROM ${ref}`, []),
+    driver.query(`SHOW FULL COLUMNS FROM ${ref}`, []),
     driver.query(`SHOW INDEX FROM ${ref}`, []),
     driver.query(`SHOW CREATE TABLE ${ref}`, []),
   ])
@@ -204,7 +215,7 @@ async function readTable(
   return {
     name,
     columns: (columnRows as unknown as ShowColumn[])
-      .map((r) => liveColumn(r, defaults))
+      .map((r) => liveColumn(r, defaults, collation))
       .map((c) => ({ ...c, name: rename(c.name) })),
     constraints,
     indexes,
@@ -284,9 +295,6 @@ async function columnsOf(
   return out
 }
 
-const names = async (driver: Driver, sql: string, params: unknown[]): Promise<string[]> =>
-  ((await driver.query(sql, params)) as { name: unknown }[]).map((r) => text(r.name))
-
 export async function readLiveMysql(
   db: MigrationDb,
   desired: SchemaLike,
@@ -309,15 +317,13 @@ export async function readLiveMysql(
       "readLiveSchema: no database is selected on the mysql connection; select one or set `namespace`",
     )
   }
-  const liveNames = (
-    await names(
-      driver,
-      `SELECT table_name AS name FROM information_schema.tables
+  const tableRows = (await driver.query(
+    `SELECT table_name AS name, table_collation AS collation FROM information_schema.tables
       WHERE table_schema = ? AND table_type = 'BASE TABLE' AND table_name <> '${HISTORY_TABLE}'
       ORDER BY table_name`,
-      [database],
-    )
-  ).filter((name) => !excluded(name))
+    [database],
+  )) as { name: unknown; collation?: unknown }[]
+  const liveNames = tableRows.map((r) => text(r.name)).filter((name) => !excluded(name))
   const liveViews = managed.has("views")
     ? (
         (await driver.query(
@@ -398,7 +404,10 @@ export async function readLiveMysql(
           `${q(database)}.${q(liveName)}`,
           name,
           indexNamesOf(name),
-          (column) => forward.column(liveName, column),
+          {
+            rename: (column) => forward.column(liveName, column),
+            collation: text(tableRows.find((r) => text(r.name) === liveName)?.collation),
+          },
         )
         const keys = fks.get(name) ?? []
         table.constraints.push(...keys)

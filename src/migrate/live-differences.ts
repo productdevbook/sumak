@@ -49,12 +49,16 @@ export function liveDifferences(db: MigrationDb, live: LiveSchema, desired: Sche
   for (const { created } of parts) {
     for (const label of created) if (label.startsWith("table ")) wholeTables.add(label.slice(6))
   }
+  const wholeViews = new Set(
+    nodes.flatMap((n) => (n.type === "create_view" ? [joinTableKey(n.schema, n.name)] : [])),
+  )
   for (const label of removals) if (label.startsWith("table ")) wholeTables.add(label.slice(6))
 
   for (const [i, node] of nodes.entries()) {
     const { created, dropped: gone, named } = parts[i]!
     const table = tableOf(node)
     if (table !== undefined && wholeTables.has(table) && node.type !== "create_table") continue
+    if (node.type === "create_index" && node.onView && wholeViews.has(table!)) continue
     const explained =
       named &&
       !(table !== undefined && rebuilt.has(table)) &&

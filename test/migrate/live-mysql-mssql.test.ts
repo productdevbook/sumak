@@ -26,7 +26,7 @@ function mysqlMock(opts: Options) {
     if (opts.failOn?.test(sql)) throw new Error("boom")
     if (/SELECT DATABASE\(\)/.test(sql)) return [{ db: "app" }]
     if (/information_schema\.tables/.test(sql)) return opts.liveTables.map((name) => ({ name }))
-    if (/^SHOW COLUMNS/.test(sql)) {
+    if (/^SHOW FULL COLUMNS/.test(sql)) {
       return [{ Field: "id", Type: "int", Null: "NO", Default: null, Extra: "" }]
     }
     if (sql.startsWith("SHOW INDEX")) {
@@ -140,7 +140,7 @@ describe("readLiveSchema on MySQL", () => {
   })
 
   it("drops the temporary tables and rethrows when reading fails", async () => {
-    const { run, log } = read({ liveTables: ["t"], failOn: /^SHOW COLUMNS FROM `app`/ })
+    const { run, log } = read({ liveTables: ["t"], failOn: /^SHOW FULL COLUMNS FROM `app`/ })
     await expect(run()).rejects.toThrow("boom")
     expect(log.at(-1)).toBe("DROP TEMPORARY TABLE IF EXISTS `__sumak_t_t`")
   })

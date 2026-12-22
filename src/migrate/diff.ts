@@ -22,7 +22,8 @@ import { InvalidMigrationPlanError, InvalidSchemaError, SumakError } from "../er
 import { mapColumnType } from "../printer/ddl-types.ts"
 import type { ColumnShape } from "../printer/ddl-types.ts"
 import { withoutCatalogTables } from "../schema/catalog.ts"
-import type { ColumnBuilder, ColumnDef } from "../schema/column.ts"
+import { ColumnBuilder } from "../schema/column.ts"
+import type { ColumnDef } from "../schema/column.ts"
 import { isSchema } from "../schema/define-schema.ts"
 import type { Schema } from "../schema/define-schema.ts"
 import type { GrantDef } from "../schema/role.ts"
@@ -40,6 +41,7 @@ import type {
   TableDefinition,
 } from "../schema/table.ts"
 import type { SQLDialect } from "../types.ts"
+import { collationOn, sameCollation } from "../utils/collation.ts"
 import { oldEnumName } from "../utils/constraint-name.ts"
 import { quoteIdentifier } from "../utils/identifier.ts"
 import { quoteStringLiteral } from "../utils/security.ts"
@@ -362,7 +364,13 @@ export function diffSchemas(
   const removedTables = new Set(ignoreRemovals ? [] : removed)
   const routineDiff = diffRoutines(before, after, { ignoreRemovals, removedTables })
   if (!ignoreRemovals) assertNoDanglingCalls(before, after)
-  const viewDiff = diffViews(before.views, after.views, ignoreRemovals, routineDiff.droppedNames)
+  const viewDiff = diffViews(
+    before.views,
+    after.views,
+    ignoreRemovals,
+    routineDiff.droppedNames,
+    (view) => diffIndexes(viewKey(view), [], view.indexes).added.map(onView),
+  )
   const grantDiff = diffGrants(before.grants, after.grants, removedTables)
   const policyDiff = diffPolicies(before, after, {
     ignoreRemovals,
@@ -477,6 +485,31 @@ export function diffSchemas(
     for (const n of tableDiff.additive) additive.push(n)
   }
 
+  const viewIndexes: DDLNode[] = []
+  for (const [key, view] of Object.entries(after.views)) {
+    const was = before.views[key]
+    if (!was?.materialized || !view.materialized || viewDiff.rebuilt.has(key)) continue
+    const { dropped, added } = diffIndexes(viewKey(view), was.indexes, view.indexes)
+    if (dropped.length + added.length === 0) continue
+    const { diff } = onlineTable({
+      name: viewKey(view),
+      before: { columns: {}, ...(was.indexes ? { indexes: was.indexes } : {}) },
+      after: { columns: {}, ...(view.indexes ? { indexes: view.indexes } : {}) },
+      diff: {
+        dropKeys: dropped,
+        dropColumns: [],
+        additive: added.map(onView),
+        trailing: [],
+        renamedTo: new Map(),
+        removed: [],
+      },
+      safe: false,
+      concurrentIndexes: opts.concurrentIndexes === true,
+    })
+    dropKeys.push(...diff.dropKeys)
+    viewIndexes.push(...diff.additive)
+  }
+
   // Apply the destructive-gate. `allowDestructive` defaults to false;
   // we still emit the DDL (so the caller can inspect a plan) but
   // throw unless the caller is explicit. The "ignore" mode just drops
@@ -494,6 +527,7 @@ export function diffSchemas(
   additive.push(
     ...routineDiff.createFunctions,
     ...viewDiff.create,
+    ...viewIndexes,
     ...routineDiff.createTriggers,
     ...policyDiff.createRls,
     ...policyDiff.createPolicies,
@@ -778,10 +812,64 @@ export function tableRefOf(key: string): TableRefNode {
   return tableRef(name, undefined, schema)
 }
 
+/** The desired table, whose columns keep what a live column has and the schema does not say. */
+export function keepLiveProperties(
+  before: NormalizedTable,
+  after: NormalizedTable,
+  renamedTo: ReadonlyMap<string, string>,
+  dialect: SQLDialect,
+): NormalizedTable {
+  const kept = Object.entries(after.columns).flatMap(([name, builder]) => {
+    const def = builder._def
+    const was = before.columns[renamedTo.get(name) ?? name]?._def
+    if (was === undefined) return []
+    const own: { keptCollation?: string; keptOnUpdateNow?: true } = {}
+    if (
+      was.keptCollation !== undefined &&
+      def.collation === undefined &&
+      printedType(def, dialect).toLowerCase() !== "json" &&
+      (dialect === "sqlite" ||
+        sameType(was, def, dialect) ||
+        /^(?:enum|set)\b|char|text/i.test(printedType(def, dialect)))
+    ) {
+      own.keptCollation = was.keptCollation
+    }
+    if (
+      was.keptOnUpdateNow &&
+      def.onUpdateNow === undefined &&
+      /^(?:timestamp|datetime)\b/i.test(printedType(def, dialect))
+    ) {
+      own.keptOnUpdateNow = true
+    }
+    if (Object.keys(own).length === 0) return []
+    return [[name, new ColumnBuilder(def.dataType, { ...def, ...own })] as const]
+  })
+  if (kept.length === 0) return after
+  return { ...after, columns: { ...after.columns, ...Object.fromEntries(kept) } }
+}
+
+const updatesNow = (def: ColumnDef): boolean => def.onUpdateNow ?? def.keptOnUpdateNow ?? false
+
+/** Whether a column gets another collation. One without a name for the dialect is refused in print. */
+function collationChanges(
+  before: ColumnDef,
+  after: ColumnDef,
+  dialect: SQLDialect | undefined,
+): boolean {
+  if (before.collation === undefined && after.collation === undefined) return false
+  if (dialect === undefined) {
+    return canonicalJson(before.collation) !== canonicalJson(after.collation)
+  }
+  const next = collationOn(after.collation, dialect)
+  if (after.collation !== undefined && next === undefined) return true
+  const was = collationOn(before.collation, dialect) ?? before.keptCollation
+  return !sameCollation(was, next ?? after.keptCollation, dialect)
+}
+
 function diffTable(
   name: string,
   before: NormalizedTable,
-  after: NormalizedTable,
+  desired: NormalizedTable,
   columnRenames: Record<string, string> = {},
   typeMigrations: Record<string, ExpressionNode> = {},
   skipDestructive = false,
@@ -805,13 +893,14 @@ function diffTable(
     const fromCol = key.slice(at + 1)
     if (!fromCol) continue
     if (!before.columns[fromCol]) continue // old column doesn't exist
-    if (!after.columns[target]) continue // new column doesn't exist
-    if (after.columns[fromCol]) continue // ambiguous — skip silently
+    if (!desired.columns[target]) continue // new column doesn't exist
+    if (desired.columns[fromCol]) continue // ambiguous — skip silently
     renameActions.push({ kind: "rename_column", from: fromCol, to: target })
     renamedFrom.add(fromCol)
     renamedTo.set(target, fromCol)
   }
 
+  const after = keepLiveProperties(before, desired, renamedTo, dialect ?? "pg")
   const beforeCols = new Set(Object.keys(before.columns))
   const afterCols = new Set(Object.keys(after.columns))
 
@@ -938,12 +1027,14 @@ function diffTable(
     derivedBefore.push(...old.filter((k) => next.every((n) => n.type !== k.type)))
     derivedAfter.push(...next.filter((k) => old.every((o) => o.type !== k.type)))
   }
-  const { dropped, addedConstraints } = diffConstraints(
+  const { dropped, addedConstraints, deferrals } = diffConstraints(
     before.constraints,
     after.constraints,
     derivedBefore,
     derivedAfter,
+    dialect,
   )
+  additiveActions.push(...deferrals)
   const listedNames = new Set(
     [...derivedBefore, ...derivedAfter].filter((n) => oneOfNodes.has(n)).map((n) => n.name),
   )
@@ -1135,6 +1226,10 @@ function commentNodesForTable(
 }
 
 // ── Index diff / materialization ──────────────────────────────────────
+
+const viewKey = (view: CreateViewNode): string => joinTableKey(view.schema, view.name)
+
+const onView = (node: CreateIndexNode): CreateIndexNode => ({ ...node, onView: true })
 
 function diffIndexes(
   table: string,
@@ -1443,7 +1538,8 @@ function alterActionsForColumn(
   const typeDiffers = fromSerial
     ? integerBase(before) !== integerBase(after)
     : typeChanged(before, after, dialect)
-  if (typeDiffers) {
+  const recollates = collationChanges(before, after, dialect)
+  if (typeDiffers || recollates) {
     actions.push({
       kind: "alter_column",
       column: name,
@@ -1451,13 +1547,19 @@ function alterActionsForColumn(
         type: "set_data_type",
         dataType: after.dataType,
         ...(after.dialectTypes === undefined ? {} : { dialectTypes: after.dialectTypes }),
-        ...(typeMigration ? { using: typeMigration } : {}),
+        ...(definition.collation === undefined ? {} : { collation: definition.collation }),
+        ...(recollates ? { recollates: typeDiffers ? "with-type" : "only" } : {}),
+        ...(typeDiffers && typeMigration ? { using: typeMigration } : {}),
         notNull: after.isNotNull,
-        ...(narrowsType(before.dataType, after.dataType) ||
-        (dialect === "sqlite" && typeMigration === undefined && rewritesText(before, after))
+        ...(typeDiffers &&
+        (narrowsType(before.dataType, after.dataType) ||
+          (dialect === "sqlite" && typeMigration === undefined && rewritesText(before, after)))
           ? { narrowing: true }
           : {}),
-        ...((dialect ?? "pg") === "pg" && typeMigration === undefined && widensType(before, after)
+        ...((dialect ?? "pg") === "pg" &&
+        !recollates &&
+        typeMigration === undefined &&
+        widensType(before, after)
           ? { widening: true }
           : {}),
       },
@@ -1469,6 +1571,14 @@ function alterActionsForColumn(
       kind: "alter_column",
       column: name,
       set: after.isNotNull ? { type: "set_not_null" } : { type: "drop_not_null" },
+      definition,
+    })
+  }
+  if (updatesNow(before) !== updatesNow(after)) {
+    actions.push({
+      kind: "alter_column",
+      column: name,
+      set: { type: "set_on_update_now", on: updatesNow(after) },
       definition,
     })
   }
@@ -1669,12 +1779,16 @@ function columnDefinitionFromDef(name: string, def: ColumnDef): ColumnDefinition
     dataType: def.dataType,
   }
   if (def.dialectTypes !== undefined) node.dialectTypes = { ...def.dialectTypes }
+  const collation = def.collation ?? def.keptCollation
+  if (collation !== undefined) node.collation = collation
+  if (updatesNow(def)) node.onUpdateNow = true
   if (def.oneOf !== undefined) node.oneOf = [...def.oneOf]
   if (def.enumName !== undefined) node.enumName = def.enumName
   if (def.isNotNull) node.notNull = true
   if (def.isPrimaryKey) node.primaryKey = true
   if (def.isUnique) node.unique = true
   if (def.uniqueNullsNotDistinct) node.uniqueNullsNotDistinct = true
+  if (def.uniqueDeferrable !== undefined) node.uniqueDeferrable = def.uniqueDeferrable
   if (def.identity)
     node.identity = { kind: def.identity.kind, options: { ...def.identity.options } }
   if (def.references) {

@@ -15,15 +15,24 @@ import type { ColumnDef } from "../schema/column.ts"
 import { normalizeKeyDef } from "../schema/table.ts"
 import type { ForeignKeyDef, NormalizedTable } from "../schema/table.ts"
 import { derivedConstraints, materializeConstraints } from "./constraints.ts"
-import { columnDefinitionFromBuilder, createIndexFromDef, createTableFromSchema } from "./diff.ts"
+import {
+  columnDefinitionFromBuilder,
+  createIndexFromDef,
+  createTableFromSchema,
+  keepLiveProperties,
+} from "./diff.ts"
 import type { TableDiff } from "./diff.ts"
 import { canonicalJson } from "./schema-objects.ts"
+import { sameNames } from "./sqlite-text.ts"
+import type { DeferrableKey } from "./sqlite-text.ts"
 
 export const REBUILD_PREFIX = "__sumak_new_"
 
 /** What the schema cannot say about a live SQLite table and a rebuild has to carry over. */
 export interface SqliteTableFacts {
   readonly autoincrement: boolean
+  /** What the text of the table says about the deferral of its foreign keys. */
+  readonly deferrable: readonly DeferrableKey[]
   /** The foreign keys to excluded tables that the schema does not declare. */
   readonly foreignKeys: readonly ForeignKeyDef[]
   /** The text of each index in `sqlite_schema`, by name. */
@@ -62,9 +71,18 @@ export function rebuildSqliteTable(input: RebuildInput): TableDiff {
 
   const { name, before } = input
   const live = facts.get(before.columns)
-  const after = withForeignKeys(
-    input.keepRemoved ? withRemoved(input) : input.after,
-    live?.foreignKeys ?? [],
+  const after = withCollations(
+    before,
+    withDeferral(
+      withForeignKeys(
+        input.keepRemoved ? withRemoved(input) : input.after,
+        live?.foreignKeys ?? [],
+        diff,
+      ),
+      live?.deferrable ?? [],
+      diff,
+      before,
+    ),
     diff,
   )
   const old = tableRef(name)
@@ -282,6 +300,79 @@ function withForeignKeys(
   }
 }
 
+/** A collation the schema took back is written as BINARY, so that the rebuild does not take it for a lost one. */
+function withCollations(
+  before: NormalizedTable,
+  after: NormalizedTable,
+  diff: TableDiff,
+): NormalizedTable {
+  const table = keepLiveProperties(before, after, diff.renamedTo, "sqlite")
+  return {
+    ...table,
+    columns: Object.fromEntries(
+      Object.entries(table.columns).map(([name, builder]) => {
+        const def = builder._def
+        const was = before.columns[diff.renamedTo.get(name) ?? name]?._def
+        if (was?.collation === undefined || def.collation !== undefined) return [name, builder]
+        return [name, new ColumnBuilder(def.dataType, { ...def, collation: "BINARY" })]
+      }),
+    ),
+  }
+}
+
+/**
+ * A key the schema gives no deferral keeps the one it has in the database. One the schema took back
+ * is written as NOT DEFERRABLE, so that the rebuild does not take it for a lost one.
+ */
+function withDeferral(
+  table: NormalizedTable,
+  keys: readonly DeferrableKey[],
+  diff: TableDiff,
+  before: NormalizedTable,
+): NormalizedTable {
+  const newNames = new Map([...diff.renamedTo].map(([to, from]) => [from, to]))
+  const takenBack: DeferrableKey[] = [
+    ...Object.entries(before.columns).map(([column, b]) => ({
+      columns: [column],
+      deferrable: b._def.references?.deferrable,
+    })),
+    ...(before.constraints?.foreignKeys ?? []),
+  ].flatMap(({ columns, deferrable }): DeferrableKey[] =>
+    deferrable ? [{ columns, deferrable: false }] : [],
+  )
+  const deferred = [...keys.filter((k) => k.deferrable), ...takenBack].map((k) => ({
+    ...k,
+    columns: k.columns.map((c) => newNames.get(c) ?? c),
+  }))
+  if (deferred.length === 0) return table
+  const liveOf = (columns: readonly string[]) =>
+    deferred.find((k) => sameNames(k.columns, columns))?.deferrable
+  const { constraints } = table
+  return {
+    ...table,
+    columns: Object.fromEntries(
+      Object.entries(table.columns).map(([column, builder]) => {
+        const ref = builder._def.references
+        const deferrable = ref === undefined ? undefined : (ref.deferrable ?? liveOf([column]))
+        if (ref === undefined || deferrable === ref.deferrable) return [column, builder]
+        const def = { ...builder._def, references: { ...ref, deferrable } }
+        return [column, new ColumnBuilder(def.dataType, def)]
+      }),
+    ),
+    ...(constraints?.foreignKeys === undefined
+      ? {}
+      : {
+          constraints: {
+            ...constraints,
+            foreignKeys: constraints.foreignKeys.map((f) => {
+              const deferrable = f.deferrable ?? liveOf(f.columns)
+              return deferrable === undefined ? f : { ...f, deferrable }
+            }),
+          },
+        }),
+  }
+}
+
 interface ForeignKey {
   readonly columns: string[]
   readonly table: string
@@ -339,7 +430,9 @@ function copyRows(input: RebuildInput, after: NormalizedTable, diff: TableDiff):
   const left = input.keepRemoved ? [] : [...diff.removed]
   const retyped = new Set(
     actionsOf(diff.additive).flatMap((a) =>
-      a.kind === "alter_column" && a.set.type === "set_data_type" ? [a.column] : [],
+      a.kind === "alter_column" && a.set.type === "set_data_type" && a.set.recollates !== "only"
+        ? [a.column]
+        : [],
     ),
   )
   const becomesStrict = after.strict === true && before.strict !== true

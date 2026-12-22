@@ -4,6 +4,7 @@ import type {
   AlterTypeAddValueNode,
   AlterTypeRenameNode,
   AlterTypeRenameValueNode,
+  ColumnCollation,
   ColumnDefinitionNode,
   CommentNode,
   CreateDomainNode,
@@ -15,6 +16,7 @@ import type {
   CreateTypeEnumNode,
   CreateViewNode,
   DDLNode,
+  Deferrable,
   DropDomainNode,
   DropExtensionNode,
   DropIndexNode,
@@ -49,11 +51,14 @@ import type { UnsupportedDialectFeatureError } from "../errors.ts"
 import type { IdentityDef } from "../schema/column.ts"
 import type { CompiledQuery, SQLDialect } from "../types.ts"
 import { bindParam } from "../utils/bind.ts"
+import { collationOn } from "../utils/collation.ts"
 import { columnConstraintName } from "../utils/constraint-name.ts"
+import { deferrableClause } from "../utils/deferrable.ts"
 import { quoteIdentifier, quoteTableRef } from "../utils/identifier.ts"
 import { formatParam } from "../utils/param.ts"
 import { hasParamSentinel, resolveRawSentinels } from "../utils/raw-sentinel.ts"
 import {
+  collationName,
   quoteStringLiteral,
   validateDataType,
   validateExtensionName,
@@ -117,6 +122,7 @@ const MYSQL_EXPRESSION_DEFAULT = /^(?:\w*text|\w*blob|json)$/i
  * `CURRENT_TIMESTAMP`. MODIFY takes them all.
  */
 function isMysqlModify(set: AlterColumnSet, definition: ColumnDefinitionNode | undefined): boolean {
+  if (definition?.onUpdateNow) return true
   if (set.type === "set_default" || set.type === "drop_default") {
     if (definition === undefined) return false
     if (set.type === "set_default" && set.value.type !== "literal") return true
@@ -132,7 +138,8 @@ function isMysqlModify(set: AlterColumnSet, definition: ColumnDefinitionNode | u
     set.type === "set_not_null" ||
     set.type === "drop_not_null" ||
     set.type === "set_data_type" ||
-    set.type === "set_comment"
+    set.type === "set_comment" ||
+    set.type === "set_on_update_now"
   )
 }
 
@@ -721,7 +728,18 @@ export class DDLPrinter {
     // TABLE …")` would land verbatim in CREATE TABLE. CAST paths
     // already validate; the DDL path was missed.
     validateDataType(dataType)
-    const parts: string[] = [quoteIdentifier(col.name, this.dialect), dataType]
+    if (this.dialect === "mssql" && col.generatedAs && col.collation !== undefined) {
+      throw unsupportedForm(
+        this.info,
+        `collate() on the computed column "${col.name}" (write COLLATE in its expression)`,
+        ["pg", "mysql", "mariadb", "sqlite"],
+      )
+    }
+    const parts: string[] = [
+      quoteIdentifier(col.name, this.dialect),
+      dataType,
+      ...this.collate(col.name, col.collation),
+    ]
     if (identity !== undefined) parts.push(identity)
     if (col.primaryKey) parts.push("PRIMARY KEY")
     if (trailingTokens.length > 0) parts.push(...trailingTokens)
@@ -752,6 +770,7 @@ export class DDLPrinter {
             type: "unique_constraint",
             name: columnConstraintName(ctx.table, col.name, "unique"),
             columns: [col.name],
+            ...(col.uniqueDeferrable === undefined ? {} : { deferrable: col.uniqueDeferrable }),
           }),
         )
       } else if (named) {
@@ -759,8 +778,12 @@ export class DDLPrinter {
       } else {
         parts.push("UNIQUE")
       }
+      if (!named || this.dialect !== "mysql") {
+        parts.push(...this.deferral("DEFERRABLE_UNIQUE", col.uniqueDeferrable))
+      }
     }
     if (col.defaultTo) parts.push("DEFAULT", this.printDefault(col.defaultTo, dataType))
+    if (col.onUpdateNow) parts.push(this.onUpdateNow(col.name, dataType))
     const checkName =
       col.checkName ?? (named ? columnConstraintName(ctx.table, col.name, "check") : undefined)
     if (col.check && named && this.isMariadb()) {
@@ -799,6 +822,9 @@ export class DDLPrinter {
             ...(col.references.onDelete ? { onDelete: col.references.onDelete } : {}),
             ...(col.references.onUpdate ? { onUpdate: col.references.onUpdate } : {}),
           },
+          ...(col.references.deferrable === undefined
+            ? {}
+            : { deferrable: col.references.deferrable }),
         }),
       )
     } else if (col.references) {
@@ -809,6 +835,7 @@ export class DDLPrinter {
       )
       if (col.references.onDelete) parts.push("ON DELETE", col.references.onDelete)
       if (col.references.onUpdate) parts.push("ON UPDATE", col.references.onUpdate)
+      parts.push(...this.deferral("DEFERRABLE_FOREIGN_KEYS", col.references.deferrable))
     }
     if (col.generatedAs && this.dialect !== "mysql" && this.dialect !== "mssql") {
       parts.push(this.printGenerated(col.generatedAs))
@@ -824,6 +851,31 @@ export class DDLPrinter {
       parts.push("COMMENT", quoteStringLiteral(col.comment, this.dialect))
     }
     return parts.join(" ")
+  }
+
+  private onUpdateNow(column: string, dataType: string): string {
+    const form = `onUpdateNow() on "${column}"`
+    if (this.dialect !== "mysql") throw unsupportedFeature(this.info, "ON_UPDATE_NOW", form)
+    const type = /^(?:timestamp|datetime)(\(\d\))?$/i.exec(dataType)
+    if (type === null) {
+      throw unsupportedForm(
+        this.info,
+        `${form} (its type is ${dataType}, not timestamp or datetime)`,
+      )
+    }
+    return `ON UPDATE CURRENT_TIMESTAMP${type[1] ?? ""}`
+  }
+
+  private collate(column: string, collation: ColumnCollation | undefined): string[] {
+    if (collation === undefined) return []
+    const name = collationOn(collation, this.dialect)
+    if (name === undefined) {
+      throw unsupportedForm(
+        this.info,
+        `collate() on "${column}" (it names no collation for ${this.dialect})`,
+      )
+    }
+    return ["COLLATE", collationName(name, this.dialect)]
   }
 
   private printGenerated(def: NonNullable<ColumnDefinitionNode["generatedAs"]>): string {
@@ -900,7 +952,8 @@ export class DDLPrinter {
       case "pk_constraint":
         return `${namePrefix}PRIMARY KEY (${c.columns.map((col) => quoteIdentifier(col, this.dialect)).join(", ")})`
       case "unique_constraint": {
-        const cols = c.columns.map((col) => quoteIdentifier(col, this.dialect)).join(", ")
+        const list = c.columns.map((col) => quoteIdentifier(col, this.dialect)).join(", ")
+        const cols = [`(${list})`, ...this.deferral("DEFERRABLE_UNIQUE", c.deferrable)].join(" ")
         if (c.nullsNotDistinct) {
           // PG 15+ `UNIQUE NULLS NOT DISTINCT` — treat NULLs as equal so
           // at most one row may have NULL in any of the columns. The
@@ -908,9 +961,9 @@ export class DDLPrinter {
           if (this.dialect !== "pg") {
             throw unsupportedForm(this.info, "UNIQUE NULLS NOT DISTINCT", ["pg"])
           }
-          return `${namePrefix}UNIQUE NULLS NOT DISTINCT (${cols})`
+          return `${namePrefix}UNIQUE NULLS NOT DISTINCT ${cols}`
         }
-        return `${namePrefix}UNIQUE (${cols})`
+        return `${namePrefix}UNIQUE ${cols}`
       }
       case "check_constraint":
         return `${namePrefix}CHECK (${this.printExpr(c.expression)})${this.notValid(c)}`
@@ -919,6 +972,17 @@ export class DDLPrinter {
       case "exclude_constraint":
         return this.printExcludeConstraint(c, namePrefix)
     }
+  }
+
+  private deferral(
+    feature: "DEFERRABLE_FOREIGN_KEYS" | "DEFERRABLE_UNIQUE",
+    value: Deferrable | undefined,
+  ): string[] {
+    if (value === undefined) return []
+    const clause = deferrableClause(value)
+    if (supportsFeature(this.info, feature)) return [clause === "" ? "NOT DEFERRABLE" : clause]
+    if (clause === "") return []
+    throw unsupportedFeature(this.info, feature)
   }
 
   private notValid(c: { notValid?: boolean }): string {
@@ -964,7 +1028,7 @@ export class DDLPrinter {
     let result = `${namePrefix}FOREIGN KEY (${cols}) REFERENCES ${quoteTableRef(c.references.table, this.dialect, c.references.schema)} (${refCols})`
     if (c.references.onDelete) result += ` ON DELETE ${c.references.onDelete}`
     if (c.references.onUpdate) result += ` ON UPDATE ${c.references.onUpdate}`
-    return result
+    return [result, ...this.deferral("DEFERRABLE_FOREIGN_KEYS", c.deferrable)].join(" ")
   }
 
   private printAlterTable(node: AlterTableNode): string {
@@ -1091,6 +1155,14 @@ export class DDLPrinter {
           }
           clauses.push(`VALIDATE CONSTRAINT ${quoteIdentifier(action.name, "pg")}`)
           break
+        case "alter_constraint":
+          if (this.dialect !== "pg") {
+            throw unsupportedForm(this.info, "ALTER CONSTRAINT", ["pg"])
+          }
+          clauses.push(
+            `ALTER CONSTRAINT ${quoteIdentifier(action.name, "pg")} ${deferrableClause(action.deferrable) || "NOT DEFERRABLE"}`,
+          )
+          break
         case "drop_primary_key":
           if (this.dialect !== "mssql") {
             throw unsupportedForm(
@@ -1164,7 +1236,7 @@ export class DDLPrinter {
       throw unsupportedForm(
         this.info,
         `ALTER COLUMN ${sets[0]!.type} (MySQL needs MODIFY COLUMN with the full column definition; set \`definition\` on the alter_column action)`,
-        sets[0]!.type === "set_comment" ? [] : ["pg"],
+        sets[0]!.type === "set_comment" || sets[0]!.type === "set_on_update_now" ? [] : ["pg"],
       )
     }
     const {
@@ -1190,8 +1262,13 @@ export class DDLPrinter {
         case "drop_default":
           delete target.defaultTo
           break
+        case "set_on_update_now":
+          target.onUpdateNow = set.on
+          break
         case "set_data_type":
           target.dataType = set.dataType
+          if (set.collation === undefined) delete target.collation
+          else target.collation = set.collation
           if (set.notNull === true) target.notNull = true
           else if (set.notNull === false) delete target.notNull
           break
@@ -1226,7 +1303,8 @@ export class DDLPrinter {
   private printDefault(value: ExpressionNode, dataType: string): string {
     const printed = this.printExpr(value)
     if (this.dialect !== "mysql") return printed
-    if (dataType === "datetime(6)" && MYSQL_NOW.test(printed)) return "CURRENT_TIMESTAMP(6)"
+    const precision = /^(?:datetime|timestamp)(\([1-6]\))$/i.exec(dataType)?.[1]
+    if (precision !== undefined && MYSQL_NOW.test(printed)) return `CURRENT_TIMESTAMP${precision}`
     return MYSQL_EXPRESSION_DEFAULT.test(dataType) ? `(${printed})` : printed
   }
 
@@ -1278,12 +1356,16 @@ export class DDLPrinter {
         case "drop_not_null":
         case "set_data_type":
         case "set_comment":
+        case "set_on_update_now":
           throw unsupportedForm(
             this.info,
             `ALTER COLUMN ${set.type} (MySQL needs MODIFY COLUMN with the full column definition, which this action does not carry)`,
-            set.type === "set_comment" ? [] : ["pg"],
+            set.type === "set_comment" || set.type === "set_on_update_now" ? [] : ["pg"],
           )
       }
+    }
+    if (set.type === "set_on_update_now") {
+      throw unsupportedFeature(this.info, "ON_UPDATE_NOW", `onUpdateNow() on "${column}"`)
     }
 
     if (this.dialect === "mssql") {
@@ -1304,7 +1386,9 @@ export class DDLPrinter {
               ["pg"],
             )
           }
-          return `ALTER COLUMN ${col} ${type} ${notNull ? "NOT NULL" : "NULL"}`
+          return ["ALTER COLUMN", col, type, ...this.collate(column, set.collation)]
+            .concat(notNull ? "NOT NULL" : "NULL")
+            .join(" ")
         }
         case "set_default":
           return `ADD DEFAULT ${this.printExpr(set.value)} FOR ${col}`
@@ -1324,7 +1408,9 @@ export class DDLPrinter {
             shapeOf(definition),
           ).type
           validateDataType(type)
-          return `ALTER COLUMN ${col} ${type} ${set.type === "set_not_null" ? "NOT NULL" : "NULL"}`
+          return ["ALTER COLUMN", col, type, ...this.collate(column, definition.collation)]
+            .concat(set.type === "set_not_null" ? "NOT NULL" : "NULL")
+            .join(" ")
         case "drop_default":
           throw unsupportedForm(
             this.info,
@@ -1359,7 +1445,7 @@ export class DDLPrinter {
             ? set.dataType
             : mapColumnType(this.dialect, set.dataType, set.dialectTypes).type
         validateDataType(type)
-        sub.push("SET DATA TYPE", type)
+        sub.push("SET DATA TYPE", type, ...this.collate(column, set.collation))
         if (set.using) sub.push("USING", this.printExpr(set.using))
         break
       }

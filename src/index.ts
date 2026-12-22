@@ -48,8 +48,10 @@ export {
 export type {
   CheckDef,
   Codec,
+  ColumnCollation,
   ColumnDef,
   ColumnType,
+  Deferrable,
   ExcludeDef,
   ExcludeElementDef,
   ForeignKeyDef,

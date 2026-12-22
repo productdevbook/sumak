@@ -1,3 +1,4 @@
+import type { Deferrable } from "../ast/ddl-nodes.ts"
 import { oneOfExpression } from "../printer/ddl-types.ts"
 import { ColumnBuilder } from "../schema/column.ts"
 import type { ColumnDef } from "../schema/column.ts"
@@ -6,8 +7,9 @@ import { normalizeKeyDef, normalizeUniqueDef } from "../schema/table.ts"
 import type { IndexDef, NormalizedTable, TableConstraints } from "../schema/table.ts"
 import type { SQLDialect } from "../types.ts"
 import { columnConstraintName, notNullCheckName } from "../utils/constraint-name.ts"
+import { deferrableClause } from "../utils/deferrable.ts"
 import { markLive } from "./constraints.ts"
-import { liveBuilder, mergedColumn, same } from "./live-shared.ts"
+import { keptDeferral, liveBuilder, mergedColumn, same } from "./live-shared.ts"
 import type { LiveColumn, Outcome } from "./live-shared.ts"
 import { markInvalidIndex, notePgTable } from "./online.ts"
 
@@ -20,6 +22,8 @@ export interface LiveConstraint {
   refColumns: string[]
   /** PostgreSQL: the rows that exist are not checked yet. `def` is without `NOT VALID`. */
   notValid?: boolean
+  /** PostgreSQL: set when the constraint is deferrable. `def` is without the clause. */
+  deferrable?: Deferrable
 }
 
 export interface LiveIndex {
@@ -80,6 +84,7 @@ export function nameConstraints(
       name,
       columns: k.columns,
       ...(k.nullsNotDistinct ? { nullsNotDistinct: true } : {}),
+      ...(k.deferrable === undefined ? {} : { deferrable: k.deferrable }),
     })
     entries.push({ kind: "u", def: u, name, userNamed: k.name !== undefined })
   }
@@ -112,12 +117,14 @@ export interface MutableConstraints {
 export function liveConstraintDef(c: LiveConstraint): object {
   switch (c.kind) {
     case "p":
-    case "u":
       return markLive({ name: c.name, columns: c.columns })
+    case "u":
+      return markLive({ name: c.name, columns: c.columns, ...deferrableOf(c) })
     case "f":
       return markLive({
         name: c.name,
         columns: c.columns,
+        ...deferrableOf(c),
         references: { table: c.refTable ?? "", columns: c.refColumns },
       })
     case "c":
@@ -125,6 +132,20 @@ export function liveConstraintDef(c: LiveConstraint): object {
     case "x":
       return markLive({ name: c.name, elements: [] })
   }
+}
+
+const deferrableOf = (c: LiveConstraint): { deferrable?: Deferrable } =>
+  c.deferrable === undefined ? {} : { deferrable: c.deferrable }
+
+const constraintOn = (table: string, c: LiveConstraint): string =>
+  `constraint "${c.name}" on "${table}"`
+
+/** The schema's own constraint, with the deferral the live one has. */
+function withLiveDeferral(table: string, e: Entry, live: LiveConstraint, out: Outcome): Entry {
+  const { deferrable: declared } = e.def as { deferrable?: Deferrable }
+  const declarable = e.kind === "u" || e.kind === "f"
+  const kept = keptDeferral(constraintOn(table, live), live.deferrable, declared, out, declarable)
+  return kept === declared ? e : { ...e, def: { ...e.def, name: live.name, deferrable: kept } }
 }
 
 export function addLiveConstraint(into: MutableConstraints, c: LiveConstraint): void {
@@ -177,6 +198,33 @@ const liveIndexDef = (i: LiveIndex): IndexDef =>
     ...(i.predicate === undefined ? {} : { where: i.predicate }),
   })
 
+/** The live indexes: the schema's own definition where both reads are equal, else what is live. */
+export function mergeIndexes(
+  user: readonly IndexDef[],
+  live: readonly LiveIndex[],
+  scratch: readonly LiveIndex[],
+  out: Outcome,
+): IndexDef[] {
+  const indexes: IndexDef[] = []
+  for (const idx of user) {
+    const li = live.find((i) => i.name === idx.name)
+    if (!li) continue
+    const si = scratch.find((i) => i.name === idx.name)
+    if (li.invalid) {
+      indexes.push(markInvalidIndex(liveIndexDef(li)))
+      out.warnings.push(`index "${li.name}" is INVALID`)
+      continue
+    }
+    indexes.push(si && si.tail === li.tail && si.unique === li.unique ? idx : liveIndexDef(li))
+  }
+  for (const li of live) {
+    if (user.some((i) => i.name === li.name)) continue
+    indexes.push(liveIndexDef(li))
+    out.removals.push(`index ${li.name}`)
+  }
+  return indexes
+}
+
 export function mergeTable(
   name: string,
   user: NormalizedTable,
@@ -195,7 +243,7 @@ export function mergeTable(
     const lc = live.columns.find((c) => c.name === cname)
     if (!lc) continue
     const sc = scratch?.columns.find((c) => c.name === cname)
-    const merged = sc ? mergedColumn(builder, lc, sc, dialect) : builder
+    const merged = sc ? mergedColumn(builder, lc, sc, dialect, { table: name, out }) : builder
     columns[cname] = withoutMissingKeys(
       name,
       cname,
@@ -211,7 +259,7 @@ export function mergeTable(
   }
   for (const lc of live.columns) {
     if (Object.hasOwn(user.columns, lc.name)) continue
-    columns[lc.name] = liveBuilder(lc)
+    columns[lc.name] = liveBuilder(lc, dialect)
     out.removals.push(`column ${name}.${lc.name}`)
   }
 
@@ -237,7 +285,7 @@ export function mergeTable(
       : undefined
     if (hit) {
       used.add(hit)
-      addEntry(constraints, e)
+      addEntry(constraints, withLiveDeferral(name, e, hit, out))
     } else pending.push(e)
   }
   const columnLevel = [...sCons.values()].filter((c) => !tableLevel.has(c.name))
@@ -255,6 +303,9 @@ export function mergeTable(
   for (const l of live.constraints) {
     if (used.has(l) || columnLevel.some((sc) => sc.kind === l.kind && sc.def === l.def)) {
       if (l.notValid) unvalidated.push(l.name)
+      if (l.kind === "p" && !used.has(l)) {
+        keptDeferral(constraintOn(name, l), l.deferrable, undefined, out, false)
+      }
       continue
     }
     const proof = dialect === "pg" ? provenColumn(name, l) : undefined
@@ -277,29 +328,18 @@ export function mergeTable(
         (l.kind === "p" || l.kind === "c" || same(sc.columns, l.columns))
       )
     })
-    if (at !== -1) pending.splice(at, 1)
-    else if (!(l.kind === "c" && listedChecks.has(l.name))) {
+    const next = at === -1 ? columnKey(user, columnLevel, l) : pending.splice(at, 1)[0]!.def
+    if (l.deferrable !== undefined && next !== undefined && !("deferrable" in next)) {
+      out.warnings.push(
+        `${constraintOn(name, l)} is ${deferrableClause(l.deferrable)}, and the one that replaces it is not, because the schema does not say so`,
+      )
+    }
+    if (at === -1 && !(l.kind === "c" && listedChecks.has(l.name))) {
       out.removals.push(`constraint ${l.name} on ${name}`)
     }
   }
 
-  const indexes: IndexDef[] = []
-  for (const idx of user.indexes ?? []) {
-    const li = live.indexes.find((i) => i.name === idx.name)
-    if (!li) continue
-    const si = scratch?.indexes.find((i) => i.name === idx.name)
-    if (li.invalid) {
-      indexes.push(markInvalidIndex(liveIndexDef(li)))
-      out.warnings.push(`index "${li.name}" is INVALID`)
-      continue
-    }
-    indexes.push(si && si.tail === li.tail && si.unique === li.unique ? idx : liveIndexDef(li))
-  }
-  for (const li of live.indexes) {
-    if ((user.indexes ?? []).some((i) => i.name === li.name)) continue
-    indexes.push(liveIndexDef(li))
-    out.removals.push(`index ${li.name}`)
-  }
+  const indexes = mergeIndexes(user.indexes ?? [], live.indexes, scratch?.indexes ?? [], out)
 
   const table: NormalizedTable = {
     columns,
@@ -318,6 +358,21 @@ export function mergeTable(
     })
   }
   return table
+}
+
+/** What the schema declares on the column itself in place of a live key with another definition. */
+function columnKey(
+  user: NormalizedTable,
+  columnLevel: readonly LiveConstraint[],
+  live: LiveConstraint,
+): object | undefined {
+  if (!columnLevel.some((c) => c.kind === live.kind && same(c.columns, live.columns))) {
+    return undefined
+  }
+  const def = user.columns[live.columns[0]!]?._def
+  if (live.kind === "f") return def?.references
+  if (live.kind !== "u" || def?.isUnique !== true) return undefined
+  return def.uniqueDeferrable === undefined ? {} : { deferrable: def.uniqueDeferrable }
 }
 
 /** The column a CHECK proves NOT NULL, when it is the one a `safe` plan adds and drops again. */
@@ -354,16 +409,25 @@ function withoutMissingKeys(
   const resolve = (
     sc: LiveConstraint | undefined,
     wanted: string,
-  ): { missing: boolean; liveName?: string; kept?: string } => {
+  ): { missing: boolean; liveName?: string; kept?: string; hit?: LiveConstraint } => {
     if (!sc) return { missing: false }
     explained.add(sc)
     const hits = live.constraints.filter((l) => l.kind === sc.kind && l.def === sc.def)
     const hit = hits.find((l) => l.name === wanted) ?? hits[0]
     if (!hit) return { missing: true }
     // The diff leaves the keys of a renamed column alone, whatever their names.
-    if (live.renamed?.has(column)) return { missing: false, kept: hit.name }
-    return hit.name === wanted ? { missing: false } : { missing: false, liveName: hit.name }
+    if (live.renamed?.has(column)) return { missing: false, kept: hit.name, hit }
+    return hit.name === wanted
+      ? { missing: false, hit }
+      : { missing: false, liveName: hit.name, hit }
   }
+  const deferral = (
+    hit: LiveConstraint | undefined,
+    declared: Deferrable | undefined,
+  ): Deferrable | undefined =>
+    hit === undefined
+      ? declared
+      : keptDeferral(constraintOn(table, hit), hit.deferrable, declared, out)
 
   if (def.isUnique) {
     const wanted = columnConstraintName(table, column, "unique")
@@ -371,15 +435,19 @@ function withoutMissingKeys(
       own.find((s) => s.kind === "u" && same(s.columns, [column])),
       wanted,
     )
+    const deferrable = deferral(r.hit, def.uniqueDeferrable)
+    if (deferrable !== undefined) next.uniqueDeferrable = deferrable
     if (r.missing || r.liveName !== undefined) {
       delete next.isUnique
       delete next.uniqueNullsNotDistinct
+      delete next.uniqueDeferrable
     }
     if (r.liveName !== undefined) {
       ;(into.uniques ??= []).push({
         name: r.liveName,
         columns: [column],
         ...(def.uniqueNullsNotDistinct ? { nullsNotDistinct: true } : {}),
+        ...(deferrable === undefined ? {} : { deferrable }),
       })
     }
   }
@@ -390,7 +458,9 @@ function withoutMissingKeys(
       own.find((s) => s.kind === "f" && same(s.columns, [column])),
       wanted,
     )
+    const deferrable = deferral(r.hit, ref.deferrable)
     if (r.missing || r.liveName !== undefined) delete next.references
+    else if (deferrable !== ref.deferrable) next.references = { ...ref, deferrable }
     if (r.liveName !== undefined) {
       ;(into.foreignKeys ??= []).push({
         name: r.liveName,
@@ -398,6 +468,7 @@ function withoutMissingKeys(
         references: { table: ref.table, columns: [ref.column] },
         ...(ref.onDelete ? { onDelete: ref.onDelete } : {}),
         ...(ref.onUpdate ? { onUpdate: ref.onUpdate } : {}),
+        ...(deferrable === undefined ? {} : { deferrable }),
       })
     }
   }
@@ -441,15 +512,23 @@ function withoutMissingKeys(
       })
     }
   }
-  return Object.keys(next).length === Object.keys(def).length && next.check === def.check
+  return Object.keys(next).length === Object.keys(def).length &&
+    next.check === def.check &&
+    next.references === def.references &&
+    next.uniqueDeferrable === def.uniqueDeferrable
     ? builder
     : new ColumnBuilder(def.dataType, next as Partial<ColumnDef>)
 }
 
-export function removedTable(name: string, live: LiveTable, out: Outcome): NormalizedTable {
+export function removedTable(
+  name: string,
+  live: LiveTable,
+  out: Outcome,
+  dialect: SQLDialect = "pg",
+): NormalizedTable {
   out.removals.push(`table ${name}`)
   return {
-    columns: Object.fromEntries(live.columns.map((c) => [c.name, liveBuilder(c)])),
+    columns: Object.fromEntries(live.columns.map((c) => [c.name, liveBuilder(c, dialect)])),
     indexes: live.indexes.map(liveIndexDef),
   }
 }
@@ -478,8 +557,10 @@ export function ignoreExcludedReferences(
     const own = scratch?.constraints.find((s) => s.kind === "f" && same(s.columns, c.columns))
     if (own === undefined) continue
     const listed = entries.some((e) => e.name === own.name)
+    const { deferrable: _deferrable, ...rest } = c
     constraints.push({
-      ...c,
+      ...rest,
+      ...deferrableOf(own),
       def: own.def,
       name: listed ? own.name : columnConstraintName(name, c.columns[0]!, "foreign_key"),
     })

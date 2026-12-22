@@ -132,7 +132,8 @@ function keyOf(names: Naming, table: string, column: string): string {
  *    Views, function bodies, trigger WHEN and policy USING / WITH CHECK are the SQL
  *    text the catalog reports, emitted as `fromSql(sql\`…\`)`, `sql\`…\`` or
  *    `.rawBody(…)` — plpgsql is never turned back into the typed builder, and a view
- *    read from the catalog has untyped rows. A trigger on a table the schema does
+ *    read from the catalog has untyped rows. A materialized view is `materialized(fromSql(…))`
+ *    with its indexes. A trigger on a table the schema does
  *    not have is left out with a TODO.
  *
  * Not supported:
@@ -241,11 +242,15 @@ export function generateSchemaCode(input: IntrospectedSchema, opts: GenerateOpti
   const allViews = schema.views ?? []
   const views = allViews.filter((v) => v.schema === undefined)
   if (views.length > 0) {
-    chain.push(`${indent}  .views(({ fromSql }) => ({`)
+    const helpers = views.some((v) => v.materialized) ? "fromSql, materialized" : "fromSql"
+    chain.push(`${indent}  .views(({ ${helpers} }) => ({`)
     for (const v of views) {
-      chain.push(
-        `${indent}    ${identifier(v.name)}: fromSql(${sqlTemplate(v.definition, usage)}),`,
-      )
+      const query = `fromSql(${sqlTemplate(v.definition, usage)})`
+      const indexes = renderIndexes(v, `${indent}      `, names, usage)
+      const key = `${indent}    ${identifier(v.name)}`
+      if (!v.materialized) chain.push(`${key}: ${query},`)
+      else if (indexes.length === 0) chain.push(`${key}: materialized(${query}),`)
+      else chain.push(`${key}: materialized(${query}, {`, ...indexes, `${indent}    }),`)
     }
     chain.push(`${indent}  }))`)
   }
@@ -868,7 +873,10 @@ function renderTableOptions(
     for (const u of uniques) {
       const name = u.name ? `name: ${str(u.name)}, ` : ""
       const nulls = u.nullsNotDistinct ? ", nullsNotDistinct: true" : ""
-      lines.push(`${indent}        { ${name}columns: ${list(t.name, u.columns)}${nulls} },`)
+      const deferral = u.deferrable ? `, deferrable: ${deferralCode(u.deferrable)}` : ""
+      lines.push(
+        `${indent}        { ${name}columns: ${list(t.name, u.columns)}${nulls}${deferral} },`,
+      )
     }
     lines.push(`${indent}      ],`)
   }
@@ -891,6 +899,9 @@ function renderTableOptions(
       )
       if (isAction(f.onDelete)) lines.push(`${indent}          onDelete: ${str(f.onDelete)},`)
       if (isAction(f.onUpdate)) lines.push(`${indent}          onUpdate: ${str(f.onUpdate)},`)
+      if (f.deferrable) {
+        lines.push(`${indent}          deferrable: ${deferralCode(f.deferrable)},`)
+      }
       lines.push(`${indent}        },`)
     }
     lines.push(`${indent}      ],`)
@@ -902,8 +913,11 @@ function renderTableOptions(
 const isAction = (action: string | undefined): action is string =>
   action !== undefined && action !== "" && action !== "NO ACTION"
 
+const deferralCode = (d: { readonly initiallyDeferred: boolean }): string =>
+  d.initiallyDeferred ? "{ initiallyDeferred: true }" : "true"
+
 function renderIndexes(
-  t: IntrospectedTable,
+  t: Pick<IntrospectedTable, "name" | "indexes">,
   indent: string,
   names: Naming,
   usage: Usage,
@@ -977,6 +991,7 @@ function renderColumn(
   ]
   if (c.identity !== undefined) parts.push(identityCall(c.identity))
   if (c.oneOf !== undefined) parts.push(`.oneOf(${str(c.oneOf)})`)
+  if (c.collation !== undefined) parts.push(`.collate(${str(c.collation)})`)
   const needsNotNull = !c.nullable && !isPrimaryKey && c.identity === undefined
   if (c.arrayDims !== undefined) {
     if (needsNotNull) parts.push(".notNull()")
@@ -984,7 +999,11 @@ function renderColumn(
   }
   if (isPrimaryKey) parts.push(".primaryKey()")
   if (c.isUnique && !isPrimaryKey && !ownsKey(owner.constraints?.uniques)) {
-    parts.push(c.uniqueNullsNotDistinct ? ".unique({ nullsNotDistinct: true })" : ".unique()")
+    const options = [
+      ...(c.uniqueNullsNotDistinct ? ["nullsNotDistinct: true"] : []),
+      ...(c.uniqueDeferrable ? [`deferrable: ${deferralCode(c.uniqueDeferrable)}`] : []),
+    ]
+    parts.push(options.length === 0 ? ".unique()" : `.unique({ ${options.join(", ")} })`)
   }
   if (needsNotNull && c.arrayDims === undefined) {
     parts.push(".notNull()")
@@ -1002,6 +1021,7 @@ function renderColumn(
   } else if (def.kind === "unknown") {
     todo = `DEFAULT ${def.raw.replace(/\s+/g, " ")}`
   }
+  if (c.onUpdateNow) parts.push(".onUpdateNow()")
   if (names.snake && snakeOf(keyOf(names, table, c.name)) !== c.name) {
     parts.push(`.name(${str(c.name)})`)
   }
@@ -1011,6 +1031,13 @@ function renderColumn(
     parts.push(`.references(${str(c.references.table)}, ${str(target)})`)
     if (isAction(c.references.onDelete)) parts.push(`.onDelete(${str(c.references.onDelete)})`)
     if (isAction(c.references.onUpdate)) parts.push(`.onUpdate(${str(c.references.onUpdate)})`)
+    if (c.references.deferrable) {
+      parts.push(
+        c.references.deferrable.initiallyDeferred
+          ? ".deferrable({ initiallyDeferred: true })"
+          : ".deferrable()",
+      )
+    }
   }
   const out: { code: string; factory?: string; todo?: string } = { code: parts.join("") }
   if (factory !== undefined) out.factory = factory

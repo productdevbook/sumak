@@ -30,10 +30,23 @@ export function outline(text: string): string {
 }
 
 const NAME =
-  /^(?:\s|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*(?:"((?:[^"]|"")*)"|`((?:[^`]|``)*)`|\[([^\]]*)\]|([^\s"`[]+))/
+  /^(?:\s|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*(?:"((?:[^"]|"")*)"|`((?:[^`]|``)*)`|\[([^\]]*)\]|'((?:[^']|'')*)'|([^\s"`[']+))/
 
 const SKIPPED = /^(?:\s|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/
 const TABLE_CONSTRAINT = /^(?:CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN)(?![\w$])/i
+
+/** The identifier a text begins with. */
+function nameOf(text: string): string | undefined {
+  const name = NAME.exec(text)
+  if (name === null) return undefined
+  return (
+    name[1]?.replaceAll('""', '"') ??
+    name[2]?.replaceAll("``", "`") ??
+    name[3] ??
+    name[4]?.replaceAll("''", "'") ??
+    name[5]
+  )
+}
 
 /** One definition of a CREATE TABLE text; `column` is unset for a table constraint. */
 export interface TablePart {
@@ -56,11 +69,8 @@ export function tableParts(sql: string): TablePart[] {
       out.push({ text })
       continue
     }
-    const name = NAME.exec(text)
-    if (name === null) continue
-    const column =
-      name[1]?.replaceAll('""', '"') ?? name[2]?.replaceAll("``", "`") ?? name[3] ?? name[4]!
-    out.push({ column, text })
+    const column = nameOf(text)
+    if (column !== undefined) out.push({ column, text })
   }
   return out
 }
@@ -72,17 +82,53 @@ export function columnTexts(sql: string): Map<string, string> {
   )
 }
 
+/** A foreign key by its columns, and what its text says about deferral. */
+export interface DeferrableKey {
+  readonly columns: readonly string[]
+  /** `false` for `NOT DEFERRABLE`; unset when the text says nothing. */
+  readonly deferrable?: false | { readonly initiallyDeferred: boolean }
+}
+
+/** The foreign keys of a CREATE TABLE text with their deferral, which no pragma returns. */
+export function deferrableKeys(sql: string): DeferrableKey[] {
+  return tableParts(sql).flatMap(({ column, text }): DeferrableKey[] => {
+    const shape = outline(text)
+    if (!/\bREFERENCES\b/i.test(shape)) return []
+    const columns = column === undefined ? keyColumns(text, shape) : [column]
+    const clause = /(\bNOT\s+)?\bDEFERRABLE\b(?:\s+INITIALLY\s+(DEFERRED|IMMEDIATE)\b)?/i.exec(
+      shape,
+    )
+    if (clause === null) return [{ columns }]
+    if (clause[1] !== undefined) return [{ columns, deferrable: false }]
+    return [{ columns, deferrable: { initiallyDeferred: clause[2]?.toUpperCase() === "DEFERRED" } }]
+  })
+}
+
+/** The columns between the first parentheses of a table constraint. */
+function keyColumns(text: string, shape: string): string[] {
+  const open = shape.indexOf("(")
+  const list = text.slice(open + 1, shape.indexOf(")", open))
+  const names = outline(list)
+  const out: string[] = []
+  for (let start = 0; start <= list.length;) {
+    const comma = names.indexOf(",", start)
+    const end = comma === -1 ? list.length : comma
+    const name = nameOf(list.slice(start, end))
+    if (name !== undefined) out.push(name)
+    start = end + 1
+  }
+  return out
+}
+
+export const sameNames = (a: readonly string[], b: readonly string[]): boolean =>
+  a.join("\0").toLowerCase() === b.join("\0").toLowerCase()
+
 /** The clauses of a definition that a schema cannot declare and that change what SQLite does. */
 export function undeclarableClauses(definition: string): string[] {
-  const shape = outline(definition)
-  const collation = collationOf(definition)
-  const deferrable = /(?<!\bNOT\s+)\bDEFERRABLE\b(?:\s+INITIALLY\s+(?:DEFERRED|IMMEDIATE)\b)?/gi
   const conflict = /\bON\s+CONFLICT\s+(?!ABORT\b)\w+/gi
-  const found = [...shape.matchAll(deferrable), ...shape.matchAll(conflict)]
-  return [
-    ...(collation === undefined ? [] : [`COLLATE ${collation}`]),
-    ...found.map((m) => m[0].toUpperCase().replaceAll(/\s+/g, " ")),
-  ]
+  return [...outline(definition).matchAll(conflict)].map((m) =>
+    m[0].toUpperCase().replaceAll(/\s+/g, " "),
+  )
 }
 
 /** Whether a CREATE TABLE text says AUTOINCREMENT outside its literals and comments. */
@@ -94,10 +140,8 @@ export const isAutoincrement = (sql: string): boolean =>
     ),
   )
 
-/** The collation a column definition names, unless it is the default one. */
+/** The collation a column definition names, also when it is BINARY, the default one. */
 export function collationOf(definition: string): string | undefined {
   const at = /\bCOLLATE\b/i.exec(outline(definition))?.index
-  if (at === undefined) return undefined
-  const name = /^COLLATE\s+["'`[]?(\w+)/i.exec(definition.slice(at))?.[1]
-  return name === undefined || name.toUpperCase() === "BINARY" ? undefined : name
+  return at === undefined ? undefined : nameOf(definition.slice(at + "COLLATE".length))
 }
