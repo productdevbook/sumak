@@ -458,6 +458,20 @@ describe("statementKey", () => {
     }
   })
 
+  it("tells an integer that int8 holds from a larger one", () => {
+    const db = make("pg")
+    const text = (n: number): string =>
+      db
+        .selectFrom("pairs")
+        .select("a")
+        .where(({ pairs }: Loose) => pairs.a.eq(greatest(1, n)))
+        .toSQL().sql
+    for (let i = 0; i < 3; i++) {
+      expect(text(3e9 + i)).toContain("GREATEST($1::int8, $2::int8)")
+      expect(text(1e300)).toContain("GREATEST($1::numeric, $2::numeric)")
+    }
+  })
+
   it("refuses what it does not cover", () => {
     const db = make("pg")
     const users = db.selectFrom("users").select("id")

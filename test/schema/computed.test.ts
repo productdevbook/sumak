@@ -17,10 +17,10 @@ import {
 import { dataMasking, multiTenant, relations, softDelete, withComputed } from "../../src/index.ts"
 import type { Expression } from "../../src/index.ts"
 import { diffSchemas } from "../../src/migrate.ts"
-import { concat, rollup, upper } from "../../src/pg.ts"
+import { coalesce, concat, rollup, sum, upper } from "../../src/pg.ts"
 import { val } from "../../src/query/expression.ts"
 import { sql } from "../../src/query/sql.ts"
-import { integer, serial, text } from "../../src/schema/column.ts"
+import { customType, integer, serial, text } from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { mockDriver } from "../helpers/driver.ts"
@@ -361,6 +361,45 @@ describe("a computed field that binds a value in GROUP BY", () => {
     expect(query.toSQL().sql).toBe(
       "SELECT UPPER(`nick`) AS `low` FROM `users` GROUP BY `low` HAVING (MAX(UPPER(`nick`)) != ?)",
     )
+  })
+
+  it("leaves an aggregate alone whose name is that of a grouped column on MySQL", () => {
+    const query = sumak({ dialect: mysqlDialect(), schema: base })
+      .selectFrom("posts")
+      .select(({ posts }) => ({ tax: coalesce(sum(posts.tax), 0) }))
+      .groupBy(({ posts }) => [posts.tax])
+      .having(({ posts }) => coalesce(sum(posts.tax), 0).gt(5))
+    expect(query.toSQL().sql).toBe(
+      "SELECT COALESCE(SUM(`tax`), ?) AS `tax` FROM `posts` GROUP BY `tax` HAVING (COALESCE(SUM(`tax`), ?) > ?)",
+    )
+  })
+
+  it("does not take two values for one when their class keeps them private", () => {
+    class Money {
+      readonly #cents: number
+      constructor(cents: number) {
+        this.#cents = cents
+      }
+      cents(): number {
+        return this.#cents
+      }
+    }
+    const money = customType<{ data: Money }>({
+      dataType: "integer",
+      codec: {
+        name: "money",
+        encode: (value) => value.cents(),
+        decode: (value) => new Money(Number(value)),
+      },
+    })
+    const priced = defineSchema({
+      tables: { items: { id: serial().primaryKey(), cost: money().notNull() } },
+    })
+    const query = sumak({ dialect: pgDialect(), schema: priced })
+      .selectFrom("items")
+      .select(({ items }) => ({ dear: items.cost.gt(new Money(1)) }))
+      .groupBy(({ items }) => [items.cost.gt(new Money(2))])
+    expect(query.toSQL().params).toEqual([1, 2])
   })
 
   it("is refused in a ROLLUP of MySQL when it is used again", () => {

@@ -16,7 +16,7 @@ import {
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { namedEnum } from "../../src/schema/named-enum.ts"
 import { sumak } from "../../src/sumak.ts"
-import { mockCapabilities, mockDriver } from "../helpers/driver.ts"
+import { mockDriver } from "../helpers/driver.ts"
 
 const mood = namedEnum("mood", ["sad", "ok"])
 const schema = defineSchema({
@@ -34,16 +34,16 @@ const schema = defineSchema({
     },
   },
 })
-const idle = mockDriver("pg", {
-  query: async () => [],
-  execute: async () => ({ affected: 0 }),
-})
 const open = (castParams: boolean, inList: "values" | "array" = "values") =>
   sumak({
     dialect: pgDialect(),
     schema,
     inList,
-    driver: { ...idle, capabilities: mockCapabilities("pg", { castParams }) },
+    driver: mockDriver(
+      "pg",
+      { query: async () => [], execute: async () => ({ affected: 0 }) },
+      { castParams },
+    ),
   })
 const db = open(true)
 const ID = "0190f3a4-0000-7000-8000-000000000001"
@@ -145,6 +145,27 @@ describe("a driver that declares castParams", () => {
       .toSQL()
     expect(sql).toContain('(MAX("at") > $1::timestamptz)')
     expect(sql).toMatch(/> \$2::numeric\)/)
+    const totals = db
+      .selectFrom("items")
+      .select(({ items }) => ({ total: sum(items.count) }))
+      .as("t")
+    expect(
+      db
+        .selectFrom(totals)
+        .select("total")
+        .where(({ t }) => t.total.gt(2.5))
+        .toSQL().sql,
+    ).toBe(
+      'SELECT "total" FROM (SELECT SUM("count") AS "total" FROM "items") AS "t" WHERE ("total" > $1::numeric)',
+    )
+    const some = db
+      .selectFrom("items")
+      .select("name")
+      .groupBy("name")
+      .having(({ items }) => coalesce(sum(items.count), 0).gt(2.5))
+    expect(some.toSQL().sql).toBe(
+      'SELECT "name" FROM "items" GROUP BY "name" HAVING (COALESCE(SUM("count"), $1::numeric) > $2::numeric)',
+    )
   })
 
   it("keeps the one array of inList and of unnest", () => {

@@ -194,6 +194,7 @@ function kindOf(value: unknown): string | undefined {
     case "number":
       if (!Number.isFinite(value)) return undefined
       if (!Number.isInteger(value)) return "?f"
+      if (!Number.isSafeInteger(value)) return "?F"
       return value >= -2147483648 && value <= 2147483647 ? "?i" : "?I"
     case "boolean":
       return "?b"
@@ -485,7 +486,10 @@ class Writer {
         return `k${named(node.dataType)}${this.#expression(node.expr)}`
       case "raw":
         // What a row of an INSERT holds for a column it leaves out; other SQL text is not written.
-        return node.sql === "DEFAULT" && node.params.length === 0 && node.exprs === undefined
+        return node.sql === "DEFAULT" &&
+          node.params.length === 0 &&
+          node.exprs === undefined &&
+          node.repeat === undefined
           ? "d"
           : this.#refuse()
       default:

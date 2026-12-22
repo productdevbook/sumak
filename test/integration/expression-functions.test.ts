@@ -8,6 +8,7 @@ import {
   anyOf,
   array,
   arrayAgg,
+  coalesce,
   concat,
   count,
   dateDiff,
@@ -30,7 +31,14 @@ import {
   textSearch,
   trunc,
 } from "../../src/query/functions.ts"
-import { doublePrecision, integer, jsonb, text, timestamp } from "../../src/schema/column.ts"
+import {
+  doublePrecision,
+  integer,
+  jsonb,
+  numeric,
+  text,
+  timestamp,
+} from "../../src/schema/column.ts"
 import { defineSchema } from "../../src/schema/define-schema.ts"
 import { sumak } from "../../src/sumak.ts"
 import { pgliteDriver } from "./pglite-driver.ts"
@@ -104,6 +112,52 @@ it("functions of any type take plain values", async () => {
     .select({ n: count(1), all: jsonAgg(1), each: arrayAgg("x") })
     .many()
   expect(totals).toEqual([{ n: 4, all: [1, 1, 1, 1], each: ["x", "x", "x", "x"] }])
+})
+
+it("plain values beside a numeric column round nothing and leave its index usable", async () => {
+  await pg.exec(`
+    CREATE TABLE prices (id int PRIMARY KEY, price numeric(30, 20) NOT NULL);
+    INSERT INTO prices VALUES (1, 1.5), (2, 1.50000000000000000001);
+    CREATE INDEX prices_price ON prices (price);
+    SET enable_seqscan = off;
+  `)
+  try {
+    const db = sumak({
+      dialect: pgDialect(),
+      schema: defineSchema({
+        tables: { prices: { id: integer().primaryKey(), price: numeric(30, 20).notNull() } },
+      }),
+      driver: pgliteDriver(pg),
+    })
+    const query = db
+      .selectFrom("prices")
+      .select("id")
+      .where(({ prices }) => prices.price.gt(greatest(1, 1.5) as Expression<any>))
+    expect(await query.many()).toEqual([{ id: 2 }])
+    const { sql: text, params } = query.toSQL()
+    const plan = await pg.query<{ "QUERY PLAN": string }>(`EXPLAIN ${text}`, [...params])
+    expect(plan.rows.map((r) => r["QUERY PLAN"]).join("\n")).toContain("Index Cond")
+  } finally {
+    await pg.exec("RESET enable_seqscan")
+  }
+})
+
+it("a date alone under a cast to timestamp does not move with the session", async () => {
+  await pg.exec("SET TIME ZONE 'Asia/Tokyo'")
+  try {
+    const at = new Date("2024-01-01T00:00:00.000Z")
+    const rows = await connect()
+      .selectFrom("docs")
+      .select({
+        one: coalesce(at, null).cast("timestamp").cast("text"),
+        list: array([at]).cast("timestamp[]").cast("text"),
+      })
+      .limit(1)
+      .many()
+    expect(rows).toEqual([{ one: "2024-01-01 00:00:00", list: '{"2024-01-01 00:00:00"}' }])
+  } finally {
+    await pg.exec("RESET TIME ZONE")
+  }
 })
 
 it("an array of numbers is compared with an integer column", async () => {
